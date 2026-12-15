@@ -1,7 +1,7 @@
 "use strict";
 const scope = self.registration.scope;
 const prefix = "racion-shell:" + scope + ":";
-const version = "6";
+const version = "7";
 const bridgeFromV1 = version === "2";
 const cacheName = prefix + version;
 const shell = new URL("index.html", scope).href;

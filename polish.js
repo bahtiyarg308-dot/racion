@@ -5,27 +5,75 @@ const Polish = (() => {
   const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
   let enabled=false, audio, bus;
   try {enabled=localStorage.getItem(preference)==='on';}catch{}
-  const frames={
-    route:[{opacity:.68,translate:'0 6px'},{opacity:1,translate:'0 0'}],
-    layer:[{opacity:.7,translate:'0 7px'},{opacity:1,translate:'0 0'}],
-    toast:[{opacity:0,translate:'0 7px',scale:.97},{opacity:1,translate:'0 0',scale:1}],
-    confirm:[{scale:.988},{scale:1}],
+  const motionTokens={
+    route:[190,'cubic-bezier(.18,.75,.22,1)'],
+    day:[160,'cubic-bezier(.2,.8,.2,1)'],
+    layer:[150,'cubic-bezier(.18,.75,.22,1)'],
+    'sheet-out':[115,'cubic-bezier(.55,0,.8,.5)'],
+    toast:[175,'cubic-bezier(.18,.75,.22,1)'],
+    'toast-out':[130,'ease-in'],
+    confirm:[180,'cubic-bezier(.18,.75,.22,1)'],
   };
   const supported=()=>Boolean(window.AudioContext||window.webkitAudioContext);
-  const running=new Map();
-  function animate(element,effect) {
-    if(!element||motion.matches||typeof element.animate!=='function')return;
+  const running=new Map(), openers=new WeakMap();
+  function animate(element,effect,direction=1) {
+    if(!element||motion.matches||typeof element.animate!=='function'||!motionTokens[effect])return;
     if(running.has(element))running.get(element).cancel();
-    const animation=element.animate(frames[effect],{
-      duration:{route:180,layer:160,toast:220,confirm:200}[effect],
-      easing:'cubic-bezier(.22,1,.36,1)',
-    });
+    const [duration,easing]=motionTokens[effect];
+    const x=direction>=0?1:-1;
+    const enter={opacity:1,transform:'none'};
+    const frames={
+      route:[{opacity:.52,transform:'translate3d('+x*7+'px,5px,0)'},enter],
+      day:[{opacity:.8,transform:'translate3d('+x*8+'px,0,0)'},enter],
+      layer:[{opacity:.56,transform:'translate3d(0,7px,0)'},enter],
+      'sheet-out':[enter,{opacity:0,transform:'translate3d(0,24px,0)'}],
+      // Use individual transforms for the toast so its existing centering transform is untouched.
+      toast:[{opacity:0,translate:'0 7px',scale:.978},{opacity:1,translate:'0 0',scale:1}],
+      'toast-out':[{opacity:1,translate:'0 0'},{opacity:0,translate:'0 7px'}],
+      confirm:[{scale:.988},{scale:1}],
+    };
+    const animation=element.animate(frames[effect],{duration,easing});
     running.set(element,animation);
     const clear=()=>{if(running.get(element)===animation)running.delete(element);};
     animation.addEventListener('finish',clear,{once:true});
     animation.addEventListener('cancel',clear,{once:true});
+    return animation;
   }
   motion.addEventListener?.('change',()=>{if(motion.matches)for(const a of running.values())a.cancel();});
+  function openSheet(sheet,form){
+    if(sheet.open){
+      sheet.querySelector('#sheetTitle')?.focus({preventScroll:true});
+      animate(form,'layer');
+      return;
+    }
+    const previous=document.activeElement;
+    const action=previous instanceof HTMLElement?previous.dataset.act:undefined;
+    openers.set(sheet,{previous,action});
+    delete sheet.dataset.closing;
+    sheet.showModal();
+  }
+  function restoreFocus(sheet){
+    const opener=openers.get(sheet);
+    openers.delete(sheet);
+    delete sheet.dataset.closing;
+    if(!opener)return;
+    // Render/refresh may have replaced the opener, so fall back to its stable action.
+    requestAnimationFrame(()=>{
+      if(sheet.open || (document.activeElement!==document.body && document.activeElement!==sheet))return;
+      let target=opener.previous?.isConnected?opener.previous:null;
+      if(!target&&opener.action)target=[...document.querySelectorAll('button[data-act]')].find(x=>x.dataset.act===opener.action);
+      if(!target||target.disabled)target=document.querySelector('nav [aria-current=page]');
+      target?.focus({preventScroll:true});
+    });
+  }
+  function closeSheet(sheet){
+    if(!sheet.open||sheet.dataset.closing||sheet.querySelector('form')?.dataset.busy)return;
+    const close=()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();};
+    const animation=animate(sheet,'sheet-out');
+    if(!animation){sheet.close();return;}
+    sheet.dataset.closing='1';
+    animation.finished.then(close,close);
+  }
   const unlock=()=>{
     if(!enabled||!supported())return;
     try{
@@ -71,5 +119,5 @@ const Polish = (() => {
     }
     return true;
   }
-  return {animate,sound,unlock,toggle,supported,enabled:()=>enabled};
+  return {animate,openSheet,closeSheet,restoreFocus,sound,unlock,toggle,supported,enabled:()=>enabled};
 })();

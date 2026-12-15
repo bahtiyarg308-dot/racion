@@ -68,13 +68,19 @@ function switchDiary(next){
 function replaceCloudDiary(next){
   db=next;render();
 }
-function gauge(progress) {
-  const ticks=Array.from({length:53},(_,i)=>'<path transform="rotate('+(-130+5*i)+' 80 80)" d="M80 9v'+(i%4?'6':'10')+'"/>').join('');
-  return '<svg class="gauge" aria-hidden="true" viewBox="0 0 160 160" fill="none" stroke="currentColor">'+
-    '<circle cx="80" cy="80" r="53" transform="rotate(135 80 80)" pathLength="100" stroke-dasharray="75 100" stroke-linecap="round" stroke-width="10" opacity=".19"/>'+
-    '<circle cx="80" cy="80" r="53" transform="rotate(135 80 80)" pathLength="100" stroke-dasharray="'+(progress===null?75:Math.min(1,progress)*75)+' 100" stroke-linecap="round" stroke-width="10"/>'+
-    '<g stroke-width="2" opacity=".74">'+ticks+'</g><path stroke="none" fill="currentColor" transform="translate(57 49) scale(1.95)" d="M13 1C13.5 6 7 7.5 7.5 13c-1.6-.7-2.1-2-2.3-3.8C-1 18 7.2 23 10.8 22c-4-3.3.8-6 1.4-9 2.4 3.8 5.2 5.5 1.8 9C24 19 21 7 13 1Z"/>'+
-    (progress===null?'<g stroke-width="2"><path d="M67 126h26m-19 5h12"/></g>':'<text x="80" y="130" font-family="Rubik,sans-serif" font-weight="600" font-size="16" stroke="none" fill="currentColor" text-anchor="middle">'+(progress>=10?'999+':Math.round(progress*100))+'%</text>')+'</svg>';
+const gaugeMarks=Array.from({length:31},(_,i)=>
+  '<path transform="rotate('+(-135+9*i)+' 76 72)" d="M76 10v'+(i%5===0?7:4)+'"/>').join('');
+function gauge(progress){
+  const reached=progress!==null&&progress>=1;
+  const level=progress===null?null:reached?100:Math.min(99,Math.round(Math.max(0,progress)*100));
+  const status=level===null?'Цель не задана':reached?'Цель достигнута':level+'% от цели';
+  const arc='M42.06 105.94a48 48 0 1 1 67.88 0';
+  return '<div class="meter" role="img" aria-label="'+status+'"><div class="meter-orbit"></div><svg class="gauge" aria-hidden="true" viewBox="0 0 152 130" fill="none">'+
+    '<g class="meter-ticks" stroke-width="1.5" stroke-linecap="round">'+gaugeMarks+'</g>'+
+    '<path class="meter-track" d="'+arc+'" stroke-width="7" stroke-linecap="round" fill="none"/>'+
+    (level?'<path class="meter-fill" d="'+arc+'" pathLength="100" stroke-dasharray="'+level+' 100" stroke-width="7" stroke-linecap="round" fill="none"/>':'')+
+    (level===null?'<path class="meter-flame" transform="translate(63 53) scale(1.13)" d="M13 1C13.5 6 7 7.5 7.5 13c-1.6-.7-2.1-2-2.3-3.8C-1 18 7.2 23 10.8 22c-4-3.3.8-6 1.4-9 2.4 3.8 5.2 5.5 1.8 9C24 19 21 7 13 1Z"/>':'')+
+    '</svg><div class="meter-face" aria-hidden="true">'+(level===null?'<small>без цели</small>':reached?icon('tick',25)+'<small>цель достигнута</small>':'<b>'+level+'<span>%</span></b><small>от цели</small>')+'</div></div>';
 }
 function nutrients(t) {
   return '<div class="macros">'+D.macros.map((m,i)=>{
@@ -86,9 +92,9 @@ function titleDate(){
   return '<div class="date">'+btn('shift:-1',icon('left'),'round','Предыдущий день',day===D.minDay?'disabled':'')+btn('date',(day===today()?'Сегодня, ':'')+dateText(day)+icon('down',16),'datebutton')+btn('shift:1',icon('right'),'round','Следующий день',day===D.maxDay?'disabled':'')+'</div>';
 }
 function journal(){
-  const list=byDay(day), t=D.sum(list), goal=db.goal===null?"Задать цель":"Цель по калориям";
+  const list=byDay(day), t=D.sum(list), goal=db.goal===null?"Задать цель":"Цель · "+fmt(db.goal)+" ккал";
   return '<section>'+titleDate()+'<div class="week">'+week(day).map((k,i)=>btn("day:"+k,'<small>'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]+'</small><b>'+Number(k.slice(-2))+'</b>',(day===k?'active ':'')+(byDay(k).length?'marked':''),dateText(k),!D.validDay(k)?'disabled':day===k?'aria-current="date"':'')).join("")+'</div>'+
-    '<article class="hero"><div class="energy"><div><strong>Энергия за день'+(list.some(x=>x.estimated)?' ≈':'')+'</strong><h1>'+kcal(t.k)+' <span>ккал</span></h1>'+btn("goal",goal+icon("edit",14),"goal")+'</div>'+gauge(db.goal===null?null:Math.min(1,t.k/db.goal))+'</div>'+nutrients(t)+'</article>'+
+    '<article class="hero"><div class="energy"><div><strong><i aria-hidden="true"></i> Энергия за день'+(t.estimated?' ≈':'')+'</strong><h1>'+kcal(t.k)+' <span>ккал</span></h1>'+btn("goal",goal+icon("edit",13),"goal")+'</div>'+gauge(db.goal===null?null:t.k/db.goal)+'</div>'+nutrients(t)+'</article>'+
     RacionProgress.remaining(t,db.goal,progressState().data.protein,kcal,btn)+'</section>'+
     '<section class="meals"><div class="row"><h2>Приёмы пищи</h2><div class="mealset-actions">'+btn('mealsets','Наборы','link')+btn('copy',icon('repeat',17)+' Повторить','link')+'</div></div>'+
     quickMealSets()+
@@ -100,15 +106,28 @@ function journal(){
         btn('mealset-save:'+i,icon('plus',15)+' Сохранить набор','mealset-save'):'')+'</article>';
     }).join('')+'</section>';
 }
+const navItems=[['diary','Дневник'],['stats','Итоги'],['plus','Добавить'],['products','Продукты'],['settings','Настройки']];
+const navOrder=route=>navItems.findIndex(x=>x[0]===route);
 function render(){
-  $('nav').innerHTML=[['diary','Дневник'],['stats','Итоги'],['plus','Добавить'],['products','Продукты'],['settings','Настройки']].map(([i,n])=>btn(i,icon(i,i==='plus'?30:22)+'<span>'+n+'</span>',i===tab?'current':i,n,i===tab?'aria-current="page"':'')).join('');
-  $('#top').innerHTML=btn("date",icon("calendar",20),"round","Выбрать дату");
+  const nav=$('nav');
+  if(!nav.hasChildNodes()){
+    nav.innerHTML='<i class="nav-segment" aria-hidden="true"></i>'+
+      navItems.map(([i,n])=>btn(i,icon(i,i==='plus'?30:22)+'<span>'+n+'</span>',i,n)).join('');
+  }
+  nav.style.setProperty('--nav-index',String(navOrder(tab)));
+  for(const button of nav.querySelectorAll('button')){
+    const active=button.dataset.act===tab;
+    button.classList.toggle('current',active);
+    if(active)button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
+  if(!$('#top').hasChildNodes())$('#top').innerHTML=btn("date",icon("calendar",20),"round","Выбрать дату");
   main.className=tab;
   main.innerHTML=tab==='diary'?journal():tab==='products'?catalog():tab==='stats'?stats():settings();
   RacionCloud.draw();
 }
 
-let promptInstall=null, filter='all', query='', pickMeal=0, toastId;
+let promptInstall=null, filter='all', query='', pickMeal=0, toastId, toastTurn=0;
 const catalogAll=()=>[...db.products,...D.base];
 const findFood=id=>catalogAll().find(x=>x.id===id);
 const input=(name,value='',extra='')=>'<input type="text" name="'+name+'" value="'+esc(value??'')+'" '+extra+'>';
@@ -117,6 +136,9 @@ const option=(v,text,selected)=>'<option value="'+v+'"'+(selected?' selected':''
 const dateInput=(value)=>'<input type="date" name="day" required min="1900-01-01" max="9999-12-31" value="'+value+'">';
 const submit=label=>'<button type="submit" class="primary">'+label+'</button>';
 const normalize=s=>s.toLowerCase().replaceAll("ё","е").trim();
+function hideToast(){
+  toastTurn++;clearTimeout(toastId);$('#toast').hidden=true;
+}
 function tell(message,success=false){
   const area=sheet.open?$('#error'):$('#toast');
   if(sheet.open){area.hidden=false;area.textContent=message;area.scrollIntoView({block:'nearest'});return;}
@@ -124,19 +146,26 @@ function tell(message,success=false){
   area.className=success?'is-success':'';
   area.innerHTML='<span class="toast-mark">'+icon(success?'tick':'info',17)+'</span><span>'+esc(message)+'</span>';
   Polish.animate(area,'toast');
-  clearTimeout(toastId);toastId=setTimeout(()=>area.hidden=true,3200);
+  clearTimeout(toastId);
+  const token=++toastTurn;
+  toastId=setTimeout(()=>{
+    const exit=Polish.animate(area,'toast-out');
+    if(!exit){if(token===toastTurn)area.hidden=true;return;}
+    const done=()=>{if(token===toastTurn)area.hidden=true;};
+    exit.finished.then(done,done);
+  },3000);
 }
 function modal(title,body,save,back=''){
   disposeBarcode?.();disposeBarcode=null;
-  $('#toast').hidden=true;
+  hideToast();
   sheet.innerHTML='<div class="row heading">'+(back?btn(back,icon("left"),"round","Назад"):'')+
-    '<h2 id="sheetTitle">'+title+'</h2>'+btn('close',icon('close'),'round','Закрыть')+'</div>'+
+    '<h2 id="sheetTitle" tabindex="-1">'+title+'</h2>'+btn('close',icon('close'),'round','Закрыть')+'</div>'+
     '<form>'+body+(RacionCloud.current()?'<p id="cloudFormStatus" class="hint" role="status"></p>':'')+'<p id="error" role="alert" hidden></p></form>';
   RacionCloud.drawStatus();
   const form=sheet.querySelector('form');
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(!save || form.dataset.busy)return;
+    if(!save || form.dataset.busy||sheet.dataset.closing)return;
     Polish.unlock();
     const run=e.submitter||form.querySelector('button[type="submit"]');
     const data=Object.fromEntries(new FormData(form));
@@ -144,9 +173,7 @@ function modal(title,body,save,back=''){
     try{await save(data);}catch(err){tell(err.message);}
     finally{delete form.dataset.busy;if(run)run.disabled=false;}
   };
-  if(!sheet.open)sheet.showModal();
-  else Polish.animate(form,"layer");
-  sheet.scrollTop=0;return form;
+  sheet.scrollTop=0;Polish.openSheet(sheet,form);return form;
 }
 function confirmAction(title,text,label,fn) {
   modal(title,'<p>'+esc(text)+'</p>'+submit(label)+btn('close','Отмена','secondary'),fn);
@@ -203,17 +230,17 @@ addEventListener('storage',e=>{
   if(sheet.open){externalChange=true;return;}
   readLocal();render();
 });
-sheet.addEventListener('cancel',e=>{if(sheet.querySelector('form')?.dataset.busy)e.preventDefault();});
+sheet.addEventListener('cancel',e=>{e.preventDefault();Polish.closeSheet(sheet);});
 sheet.addEventListener('close',()=>{
   if(!RacionCloud.current()&&externalChange){readLocal();render();}
-  if(!sheet.open)sheet.replaceChildren();
+  if(!sheet.open){sheet.replaceChildren();Polish.restoreFocus(sheet);}
   RacionCloud.afterDialog();
 });
 function navigate(to){
-  const changing=to!==tab;
+  const changing=to!==tab, direction=navOrder(to)-navOrder(tab);
   sheet.close();tab=to;query='';filter='all';render();window.scrollTo(0,0);
   if(changing){
-    Polish.animate(main,'route');
+    Polish.animate(main,'route',direction);
     Polish.sound('route');
   }
 }
@@ -221,7 +248,7 @@ function setDay(k){
   if(!D.validDay(k)){tell('Проверь дату.');return;}
   const wasDay=day,wasDiary=tab==='diary';
   day=k;opened.clear();navigate('diary');
-  if(wasDiary&&wasDay!==day)Polish.animate($('.hero'),'route');
+  if(wasDiary&&wasDay!==day)Polish.animate($('.hero'),'day',day>wasDay?1:-1);
 }
 function pickDate(){
   modal('Дата дневника','<label>Выбери день'+dateInput(day)+'</label>'+submit("Открыть")+btn("home","Сегодня","secondary"),v=>setDay(v.day));
@@ -538,7 +565,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('click',e=>{
   const button=e.target.closest('[data-act]');if(!button)return;
-  if(RacionCloud.busy()||(sheet.open && sheet.querySelector('form')?.dataset.busy))return;
+  if(RacionCloud.busy()||(sheet.open && (sheet.dataset.closing||sheet.querySelector('form')?.dataset.busy)))return;
   const [a,arg]=button.dataset.act.split(':');
   switch(a){
     case 'auth':RacionCloud.action(arg);break;
@@ -571,7 +598,7 @@ document.addEventListener('click',e=>{
       meal?.focus({preventScroll:true});
       if(opened.has(i))Polish.animate(meal?.closest('.meal'),'confirm');break;
     }
-    case 'close':sheet.close();break;
+    case 'close':Polish.closeSheet(sheet);break;
     case 'filter':{
       filter=arg;const container=button.closest('.library');
       container.querySelectorAll('.filters button').forEach(b=>b.classList.toggle('selected',b===button));
