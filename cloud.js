@@ -1,10 +1,19 @@
 "use strict";
-/* Optional online diary. Guest records, credentials and Firebase state never share persistence. */
+/* Guest records are separate. Firebase alone persists opted-in credentials. */
 const RacionCloud = (() => {
   const cdn="https://www.gstatic.com/firebasejs/13.5.1/";
-  let config=null, configState="initial", cachedAuth=null, cachedStore=null;
+  let config=null, configState="initial", configRequest=null;
   let active=null, busy=false, reading=null, refreshPending=false;
+  const flag="racion:auth:remember:v1", authWork={};
+  const optedIn=()=>{try{return localStorage.getItem(flag)==="1";}catch{return false;}};
+  let gate=optedIn()?"restoring":null, restoreTurn=0, restoreWork=false, paused=false, signingOut=false;
+  const clearFlag=()=>{try{localStorage.removeItem(flag);}catch{}};
   const maxBytes=900000;
+  const restoreDeadline=(task,ms=12000)=>{
+    let timer;
+    return Promise.race([task,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("restore-timeout")),ms);})])
+      .finally(()=>clearTimeout(timer));
+  };
   class Notice extends Error {}
   const fail=text=>{throw new Notice(text);};
   function friendly(error) {
@@ -25,10 +34,17 @@ const RacionCloud = (() => {
       default: return "Не удалось связаться с облаком. Проверь интернет и повтори попытку.";
     }
   }
-  async function loadConfig(){
+  function loadConfig(){
+    if(configRequest)return configRequest;
+    configRequest=fetchConfig().finally(()=>{configRequest=null;});
+    return configRequest;
+  }
+  async function fetchConfig(){
     configState="loading";
     try{
-      const response=await fetch("./firebase-config.json",{cache:"no-store",credentials:"omit",redirect:"error"});
+      const options={cache:"no-store",credentials:"omit",redirect:"error"};
+      if(typeof AbortSignal.timeout==="function")options.signal=AbortSignal.timeout(10000);
+      const response=await fetch("./firebase-config.json",options);
       if(!response.ok)throw Error();
       const {apiKey,authDomain,projectId,appId}=await response.json();
       // Only a dedicated Рацион project; no alternate API endpoints or secrets from runtime data.
@@ -39,29 +55,35 @@ const RacionCloud = (() => {
     }catch{configState="missing";}
     draw();
   }
-  async function services(){
+  function services(remembered=false){
     if(!config)fail("Вход по почте пока не подключён.");
-    if(cachedAuth)return cachedAuth;
+    const name=remembered?"racion-device":"racion";
+    return authWork[name]??=(async()=>{
     const [F,A]=await Promise.all([import(cdn+"firebase-app.js"),import(cdn+"firebase-auth.js")]);
-    const app=F.initializeApp(config,"racion");
-    // A login lasts one page lifetime and cannot replace another tab's session.
-    const auth=A.initializeAuth(app,{persistence:A.inMemoryPersistence});
+    const app=F.initializeApp(config,name);
+    // The existing auth instance remains temporary and can never consume saved credentials.
+    const auth=A.initializeAuth(app,{persistence:remembered?A.indexedDBLocalPersistence:A.inMemoryPersistence});
     auth.languageCode="ru";
-    cachedAuth={app,A,auth};
-    return cachedAuth;
+    const service={app,A,auth,remembered};
+    A.onAuthStateChanged(auth,user=>{
+      if(active?.service===service&&!signingOut&&user!==active.user)invalidate();
+    });
+    await auth.authStateReady();
+    return service;
+    })().catch(error=>{delete authWork[name];throw error;});
   }
-  async function storeFor(user){
+  async function storeFor(user,service){
     if(!user?.emailVerified)fail("Подтверди почту перед входом.");
-    if(!cachedStore){
+    if(!service.cachedStore){
       const S=await import(cdn+"firebase-firestore-lite.js");
-      const store=S.getFirestore(cachedAuth.app);
-      cachedStore={S,store};
+      const store=S.getFirestore(service.app);
+      service.cachedStore={S,store};
     }
-    const {S,store}=cachedStore;
+    const {S,store}=service.cachedStore;
     return {S,store,ref:S.doc(store,"diaries",user.uid)};
   }
-  function checkUser(user){
-    if(!user?.emailVerified||cachedAuth.auth.currentUser!==user)fail("Войди заново. Данные не изменены.");
+  function checkUser(user,service){
+    if(!user?.emailVerified||service.auth.currentUser!==user)fail("Вход изменился. Данные не будут показаны в этой вкладке.");
   }
   function unpack(snap){
     if(!snap.exists())return {revision:0,diary:D.fresh()};
@@ -72,14 +94,74 @@ const RacionCloud = (() => {
       return {revision:data.revision,diary:D.validate(JSON.parse(data.payload))};
     }catch{fail("Облачная копия повреждена или требует обновления приложения. Она не изменена.");}
   }
-  async function load(user){
-    checkUser(user);
-    const {S,ref}=await storeFor(user);
+  async function readDiary(user,service){
+    checkUser(user,service);
+    const {S,ref}=await storeFor(user,service);
     const {revision,diary}=unpack(await S.getDoc(ref));
-    checkUser(user);
-    active={user,revision,phase:"ready"};
+    checkUser(user,service);
+    return {revision,diary};
+  }
+  function openDiary(user,service,{revision,diary}){
+    checkUser(user,service);
+    active={user,service,revision,phase:"ready"};
+    gate=null;paused=false;
     refreshPending=false;
     switchDiary(diary);
+  }
+  function invalidate(){
+    active=null;reading=null;refreshPending=false;
+    gate="changed";paused=true;++restoreTurn;
+    document.getElementById("toast").hidden=true;
+    switchDiary(null);
+  }
+  async function restore(){
+    if(restoreWork||active||paused||!gate)return;
+    if(!navigator.onLine){gate="offline";render();return;}
+    const turn=++restoreTurn; restoreWork=true;gate="restoring";render();
+    try{
+      const restored=await restoreDeadline((async()=>{
+        if(!config)await loadConfig();
+        if(!config)fail("Конфигурация входа недоступна.");
+        const service=await services(true), user=service.auth.currentUser;
+        if(turn!==restoreTurn)return null;
+        if(!user||!user.emailVerified)return {ended:true};
+        // Ask Firebase for a fresh token before exposing an old remembered diary.
+        await service.A.getIdToken(user,true);
+        if(turn!==restoreTurn)return null;
+        const snapshot=await readDiary(user,service);
+        return {service,user,snapshot};
+      })());
+      if(turn===restoreTurn){
+        if(!navigator.onLine){gate="offline";render();}
+        else if(restored?.ended){
+          clearFlag();gate="ended";render();
+        }else if(restored)openDiary(restored.user,restored.service,restored.snapshot);
+      }
+    }catch(error){
+      if(turn===restoreTurn){
+        ++restoreTurn;
+        if(["auth/user-token-expired","auth/invalid-user-token","auth/user-disabled","auth/user-not-found"].includes(error?.code)){
+          clearFlag();gate="ended";
+        }else gate=navigator.onLine?"waiting":"offline";
+        render();
+      }
+    }finally{
+      restoreWork=false;
+      if(gate==="restoring"&&turn!==restoreTurn&&!paused)queueMicrotask(restore);
+    }
+  }
+  function gateContent(){
+    const texts={
+      restoring:["Восстанавливаем вход…","Гостевой дневник не откроется вместо аккаунта."],
+      offline:["Нет интернета","Когда сеть вернётся, продолжим восстановление входа. Прямо сейчас можно открыть отдельный гостевой дневник."],
+      waiting:["Не удалось восстановить вход","Проверь интернет и повтори. Гостевой дневник хранится отдельно."],
+      changed:["Вход изменился","Этот аккаунт закрыт в другой вкладке или сеанс закончился. Чтобы не смешивать данные, прежняя форма закрыта."],
+      ended:["Сохранённый вход завершился","На этом устройстве больше нет действующего входа. Гостевые записи сохранены."]
+    };
+    const [title,text]=texts[gate];
+    return '<article class="chart" id="authRestore"><h1>'+title+'</h1><p role="status">'+text+'</p>'+
+      ((gate==="waiting"||gate==="changed"&&optedIn())?btn("auth:restore","Проверить вход","primary"):"")+
+      btn("auth:guest","Открыть гостевой дневник","secondary")+'</article>';
   }
   async function refresh(manual=false){
     const session=active;
@@ -88,11 +170,11 @@ const RacionCloud = (() => {
     const read={session,revision:session.revision};
     reading=read;drawStatus();
     try{
-      const {S,ref}=await storeFor(session.user);
-      checkUser(session.user);
+      const {S,ref}=await storeFor(session.user,session.service);
+      checkUser(session.user,session.service);
       const {revision,diary}=unpack(await S.getDoc(ref));
       if(active!==session)return;
-      checkUser(session.user);
+      checkUser(session.user,session.service);
       // Fetches never own the current form, and cannot race with a save or account switch.
       if(busy||sheet.open||document.hidden||!navigator.onLine||session.revision!==read.revision){
         refreshPending=true;return;
@@ -124,14 +206,14 @@ const RacionCloud = (() => {
     busy=true;const previous=session.phase;session.phase="saving";drawStatus();
     try{
       if(!navigator.onLine)fail("Нет интернета. Запись не отправлена. Оставь форму открытой и повтори попытку после подключения.");
-      const {user,revision}=session;
-      checkUser(user);
+      const {user,revision,service}=session;
+      checkUser(user,service);
       const payload=JSON.stringify(next);
       if(new TextEncoder().encode(payload).length>maxBytes)fail("Слишком большой дневник для облака (до 900 КБ). Скачай копию. Данные не изменены.");
-      const {S,store,ref}=await storeFor(user);
+      const {S,store,ref}=await storeFor(user,service);
       await S.runTransaction(store,async tx=>{
         const current=unpack(await tx.get(ref));
-        checkUser(user);
+        checkUser(user,service);
         if(session!==active||current.revision!==revision){
           refreshPending=true;
           fail("На другом устройстве есть изменения. Запись не сохранена. Закрой форму, дождись обновления и повтори действие.");
@@ -139,6 +221,8 @@ const RacionCloud = (() => {
         checkSource();
         tx.set(ref,{schema:1,revision:revision+1,payload,updatedAt:S.serverTimestamp()});
       });
+      checkUser(user,service);
+      if(session!==active)fail("Вкладка переключилась. Результат записи проверь в прежнем аккаунте.");
       session.revision++;
       session.phase="saved";
     }catch(error){
@@ -195,6 +279,7 @@ const RacionCloud = (() => {
       if(active!==session||session.revision!==revision)fail("Дневник изменился. Открой перенос заново.");
       checkSource();
       await write(next,checkSource);
+      if(active!==session)return;
       db=next;sheet.close();render();tell("Дневники объединены");
     });
   }
@@ -228,11 +313,13 @@ const RacionCloud = (() => {
     const card=html=>{node.innerHTML='<article class="chart">'+html+'</article>';};
     if(active){
       card('<h3>Облачный дневник</h3><b style="overflow-wrap:anywhere">'+esc(active.user.email)+'</b>'+
-        '<p class="hint">Дневник проверяет облако при возвращении во вкладку или после подключения к сети. Открытая форма не заменяется. После перезагрузки страницы нужно войти заново.</p>'+
+        '<p class="hint">Дневник проверяет облако при возвращении во вкладку или после подключения к сети. Открытая форма не заменяется. '+
+        (active.service.remembered?"Вход запомнен на этом устройстве. Выйди перед тем, как передать его другому человеку.":"Вход временный, до перезагрузки страницы.")+'</p>'+
         btn("auth:refresh","Обновить","primary")+btn("auth:merge","Добавить гостевые записи","secondary")+
         btn("auth:logout","Выйти в гостевой режим","secondary"));
     }else if(config){
       card('<h3>Гостевой дневник</h3><p class="hint">Войди, чтобы вести отдельный дневник на разных устройствах. Гостевые записи останутся только здесь.</p>'+
+        (optedIn()?btn("auth:restore","Восстановить запомненный вход","primary"):"")+
         btn("auth:login","Войти по почте","primary")+btn("auth:register","Создать аккаунт","secondary"));
     }else{
       const text=!navigator.onLine?"Для входа нужен интернет.":configState==="missing"?"Не удалось проверить доступность входа.":
@@ -247,12 +334,35 @@ const RacionCloud = (() => {
     modal(title,'<p>'+esc(text)+'</p>'+btn('auth:login','Войти','primary')+
       (email?btn('auth:verify','Отправить письмо ещё раз','secondary'):""));
   }
+  const withAuthLock=fn=>navigator.locks?navigator.locks.request("racion:auth:device:v1",fn):fn();
+  async function remember(user){
+    return withAuthLock(async()=>{
+      if(!window.indexedDB)fail("Браузер не разрешил запомнить вход.");
+      const service=await services(true), {A,auth}=service;
+      const previous=auth.currentUser;
+      if(previous&&previous.uid!==user.uid)
+        fail("На устройстве уже запомнен другой аккаунт. Чтобы запомнить новый, сначала выйди из прежнего.");
+      try{
+        // The SDK handles persistence and credentials; only the consent bit belongs to Рацион.
+        await A.setPersistence(auth,A.indexedDBLocalPersistence);
+        await A.updateCurrentUser(auth,user);
+        checkUser(auth.currentUser,service);
+        localStorage.setItem(flag,"1");
+        return service;
+      }catch(error){
+        if(!previous&&auth.currentUser?.uid===user.uid)
+          await A.signOut(auth).catch(()=>{});
+        throw error;
+      }
+    });
+  }
   async function authenticate(mode,data){
-    if(busy||active)return;
-    busy=true;
+    if(busy||active||gate)return;
+    busy=true;let temporary=null;
     try{
       if(!navigator.onLine)fail("Для работы с аккаунтом нужен интернет.");
-      const {A,auth}=await services(), email=data.email.trim();
+      temporary=await services();
+      const {A,auth}=temporary, email=data.email.trim();
       if(mode==="reset"){
         try{await A.sendPasswordResetEmail(auth,email);}
         catch(error){if(error.code!=="auth/user-not-found")throw error;}
@@ -275,11 +385,20 @@ const RacionCloud = (() => {
         info("Подтверди почту",message,true);
         return;
       }
-      await load(user);
-      tell("Открыт облачный дневник");
+      const snapshot=await readDiary(user,temporary);
+      let note="Открыт облачный дневник", service=temporary;
+      if(mode==="login"&&data.remember==="yes"){
+        try{service=await remember(user);note="Вход запомнен на этом устройстве";}
+        catch(error){note="Вход временный. "+(error instanceof Notice?error.message:"Браузер не разрешил его запомнить.");}
+      }
+      const confirmed=service.auth.currentUser;
+      if(confirmed?.uid!==user.uid)fail("Вход изменился. Открой аккаунт заново.");
+      openDiary(confirmed,service,snapshot);
+      tell(note);
     }catch(error){throw new Error(friendly(error));}
     finally{
-      try{if(!active&&cachedAuth?.auth.currentUser)await cachedAuth.A.signOut(cachedAuth.auth);}
+      try{if(temporary&&active?.service!==temporary&&temporary.auth.currentUser)
+        await temporary.A.signOut(temporary.auth).catch(()=>{});}
       finally{busy=false;}
     }
   }
@@ -287,14 +406,24 @@ const RacionCloud = (() => {
   function form(mode){
     const create=mode==="register",reset=mode==="reset";
     const text=reset?"Пришлём ссылку для смены пароля.":mode==="verify"?"Введи данные аккаунта для повторного подтверждения.":
-      "Это отдельный онлайн-дневник в Firebase. Гостевые записи не переносятся. Вход действует до перезагрузки страницы.";
+      "Это отдельный онлайн-дневник. Гостевые записи не переносятся.";
     modal(labels[mode],'<p class="hint">'+text+'</p><label>Почта<input type="email" name="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" required></label>'+
       (reset?"":'<label>Пароль<input type="password" name="password" autocomplete="'+(create?'new-password':'current-password')+'" required maxlength="4096" '+(create?'minlength="8" placeholder="Не короче 8 символов"':'')+'></label>')+
+      (mode==="login"?'<label class="checkbox"><input type="checkbox" name="remember" value="yes" aria-describedby="rememberHint">Запомнить вход на этом устройстве</label>'+
+        '<p id="rememberHint" class="hint">Только на личном устройстве. После закрытия приложения вход сохранится. На общем устройстве оставь выключенным.</p>':"")+
       submit(labels[mode])+(mode==="login"?btn("auth:reset","Забыл пароль","link")+btn("auth:verify","Отправить письмо ещё раз","secondary")+btn("auth:register","Создать аккаунт","secondary"):btn("auth:login","Ко входу","secondary")),
       data=>authenticate(mode,data));
   }
   async function action(mode){
     if(busy)return;
+    if(mode==="guest"&&gate){
+      ++restoreTurn;paused=true;gate=null;
+      switchDiary(null);return;
+    }
+    if(mode==="restore"&&!active&&optedIn()){
+      paused=false;gate="restoring";render();return restore();
+    }
+    if(gate)return;
     if(!active){
       if(mode==="retry")return loadConfig();
       if(config&&Object.hasOwn(labels,mode))form(mode);
@@ -310,21 +439,42 @@ const RacionCloud = (() => {
     busy=true;
     try{
       if(mode==="logout"){
-        await cachedAuth.A.signOut(cachedAuth.auth);
+        const {user,service}=active;
+        signingOut=true;
+        const leave=async()=>{
+          // Don't sign out a different account that an existing tab just opened.
+          if(service.auth.currentUser!==user)fail("Аккаунт уже изменился в другой вкладке.");
+          await service.A.signOut(service.auth);
+          if(service.remembered)clearFlag();
+        };
+        try{if(service.remembered)await withAuthLock(leave);else await leave();}
+        catch(error){
+          if(service.auth.currentUser!==user){invalidate();return;}
+          tell("Не удалось подтвердить выход. Попробуй ещё раз перед передачей устройства.");return;
+        }
         active=null;reading=null;refreshPending=false;
         switchDiary(null);
         tell("Открыт гостевой дневник");
       }
     }catch(error){tell(friendly(error));}
-    finally{busy=false;}
+    finally{busy=false;signingOut=false;}
   }
   addEventListener("online",()=>{
     if(configState==="missing")configState="initial";
     if(active)requestRefresh();
+    else if(gate&&!paused&&optedIn())restore();
     else draw();
   });
-  addEventListener("offline",()=>{if(active)drawStatus();else draw();});
+  addEventListener("offline",()=>{
+    if(gate==="restoring"||gate==="waiting"){gate="offline";render();}
+    else if(active)drawStatus();else draw();
+  });
+  addEventListener("storage",e=>{
+    if((e.key!==flag&&e.key!==null)||optedIn())return;
+    if(active?.service.remembered&&!signingOut)invalidate();
+  });
   addEventListener("focus",()=>{if(!document.hidden)requestRefresh();});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)requestRefresh();});
-  return Object.freeze({draw,drawStatus,action,save:write,afterDialog:()=>refresh(),current:()=>active,busy:()=>busy});
+  return Object.freeze({draw,drawStatus,action,save:write,afterDialog:()=>refresh(),current:()=>active,busy:()=>busy,
+    blocked:()=>Boolean(gate),gateContent,start:()=>{if(gate)restore();}});
 })();

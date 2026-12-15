@@ -110,6 +110,12 @@ const navItems=[['diary','Дневник'],['stats','Итоги'],['plus','До�
 const navOrder=route=>navItems.findIndex(x=>x[0]===route);
 function render(){
   const nav=$('nav');
+  const gated=RacionCloud.blocked();
+  nav.inert=gated;$('#top').inert=gated;$('.brand').inert=gated;$('#update').inert=gated;
+  if(gated){
+    $("#warning").hidden=true;
+    main.className='auth-restore';main.innerHTML=RacionCloud.gateContent();RacionCloud.drawStatus();return;
+  }
   if(!nav.hasChildNodes()){
     nav.innerHTML='<i class="nav-segment" aria-hidden="true"></i>'+
       navItems.map(([i,n])=>btn(i,icon(i,i==='plus'?30:22)+'<span>'+n+'</span>',i,n)).join('');
@@ -186,8 +192,11 @@ async function commit(changes,notice,after=()=>{},options={}){
   const expected=persisted;
   try {
     const next=D.validate({...db,...changes});
-    if(RacionCloud.current()){
-      await RacionCloud.save(next);db=next;
+    const session=RacionCloud.current();
+    if(session){
+      await RacionCloud.save(next);
+      if(session!==RacionCloud.current())return false;
+      db=next;
     }else{
     const save=()=>{
       // navigator.locks can resume a guest action after a sign-in has already started.
@@ -567,6 +576,7 @@ document.addEventListener('click',e=>{
   const button=e.target.closest('[data-act]');if(!button)return;
   if(RacionCloud.busy()||(sheet.open && (sheet.dataset.closing||sheet.querySelector('form')?.dataset.busy)))return;
   const [a,arg]=button.dataset.act.split(':');
+  if(RacionCloud.blocked()&&a!=='auth')return;
   switch(a){
     case 'auth':RacionCloud.action(arg);break;
     case 'home':setDay(today());break;
@@ -657,6 +667,7 @@ function applyUpdate(){
   }
 }
 render();
+RacionCloud.start();
 if('serviceWorker' in navigator&&location.protocol!=='file:'){
   offlineState('Загрузка для офлайн-режима…');
   const service=navigator.serviceWorker;
