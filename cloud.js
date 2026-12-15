@@ -387,7 +387,7 @@ const RacionCloud = (() => {
       }
       const snapshot=await readDiary(user,temporary);
       let note="Открыт облачный дневник", service=temporary;
-      if(mode==="login"&&data.remember==="yes"){
+      if(mode==="login"&&data.temporary!=="yes"){
         try{service=await remember(user);note="Вход запомнен на этом устройстве";}
         catch(error){note="Вход временный. "+(error instanceof Notice?error.message:"Браузер не разрешил его запомнить.");}
       }
@@ -409,8 +409,8 @@ const RacionCloud = (() => {
       "Это отдельный онлайн-дневник. Гостевые записи не переносятся.";
     modal(labels[mode],'<p class="hint">'+text+'</p><label>Почта<input type="email" name="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" required></label>'+
       (reset?"":'<label>Пароль<input type="password" name="password" autocomplete="'+(create?'new-password':'current-password')+'" required maxlength="4096" '+(create?'minlength="8" placeholder="Не короче 8 символов"':'')+'></label>')+
-      (mode==="login"?'<label class="checkbox"><input type="checkbox" name="remember" value="yes" aria-describedby="rememberHint">Запомнить вход на этом устройстве</label>'+
-        '<p id="rememberHint" class="hint">Только на личном устройстве. После закрытия приложения вход сохранится. На общем устройстве оставь выключенным.</p>':"")+
+      (mode==="login"?'<label class="checkbox"><input type="checkbox" name="temporary" value="yes" aria-describedby="rememberHint">Не запоминать вход на этом устройстве</label>'+
+        '<p id="rememberHint" class="hint">На личном устройстве просто войди: приложение запомнит вход. На общем устройстве поставь галочку.</p>':"")+
       submit(labels[mode])+(mode==="login"?btn("auth:reset","Забыл пароль","link")+btn("auth:verify","Отправить письмо ещё раз","secondary")+btn("auth:register","Создать аккаунт","secondary"):btn("auth:login","Ко входу","secondary")),
       data=>authenticate(mode,data));
   }
