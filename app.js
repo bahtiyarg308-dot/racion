@@ -14,7 +14,11 @@ const paths = {
   trash:"M3 6h18M5 6l1 14 12 0 1-14m-10 0V3h6v3m-5 4v6m4-6v6",
   download:"M4 16v4h16v-4M7 10l5 5 5-5m-5 5V3",
   upload:"M4 16v4h16v-4M7 9l5-5 5 5m-5-5v12",
-  install:"M10 21H6V3h12v8m-8-4h4m-1 10h8m-4-4v8"
+  install:"M10 21H6V3h12v8m-8-4h4m-1 10h8m-4-4v8",
+  tick:"M5 12l4 4L19 6",info:"M12 11v5m0-8v.02M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  sound:"M3 9h4l5-4v14l-5-4H3zm12 0a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10",
+  mute:"M3 9h4l5-4v14l-5-4H3zm12 1 5 5m0-5-5 5",
+  recent:"M3 12a9 9 0 1 1 2.64 6.36M3 7v5h5m4-5v5l3 2"
 };
 const icon=(i,n=22,fill=false)=>'<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="'+(fill?'currentColor':'none')+'" stroke="currentColor" stroke-width="'+(i==='stats'?3.4:2)+'" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[i]+'"/></svg>';
 const food = [
@@ -104,10 +108,13 @@ const option=(v,text,selected)=>'<option value="'+v+'"'+(selected?' selected':''
 const dateInput=(value)=>'<input type="date" name="day" required min="1900-01-01" max="9999-12-31" value="'+value+'">';
 const submit=label=>'<button type="submit" class="primary">'+label+'</button>';
 const normalize=s=>s.toLowerCase().replaceAll("ё","е").trim();
-function tell(message){
+function tell(message,success=false){
   const area=sheet.open?$('#error'):$('#toast');
-  area.hidden=false;area.textContent=message;
-  if(sheet.open){area.scrollIntoView({block:'nearest'});return;}
+  if(sheet.open){area.hidden=false;area.textContent=message;area.scrollIntoView({block:'nearest'});return;}
+  area.hidden=false;
+  area.className=success?'is-success':'';
+  area.innerHTML='<span class="toast-mark">'+icon(success?'tick':'info',17)+'</span><span>'+esc(message)+'</span>';
+  Polish.animate(area,'toast');
   clearTimeout(toastId);toastId=setTimeout(()=>area.hidden=true,3200);
 }
 function modal(title,body,save,back=''){
@@ -119,6 +126,7 @@ function modal(title,body,save,back=''){
   form.onsubmit=async e=>{
     e.preventDefault();
     if(!save || form.dataset.busy)return;
+    Polish.unlock();
     const run=e.submitter||form.querySelector('button[type="submit"]');
     const data=Object.fromEntries(new FormData(form));
     form.dataset.busy='1';if(run)run.disabled=true;
@@ -126,6 +134,7 @@ function modal(title,body,save,back=''){
     finally{delete form.dataset.busy;if(run)run.disabled=false;}
   };
   if(!sheet.open)sheet.showModal();
+  else Polish.animate(form,"layer");
   sheet.scrollTop=0;return form;
 }
 function confirmAction(title,text,label,fn) {
@@ -160,7 +169,12 @@ async function commit(changes,notice,after=()=>{},options={}){
     if(navigator.locks){await navigator.locks.request(D.key,save);}else{save();}
     }
   }catch(err){tell(err.message);return false;}
-  after();if(options.stay)return true;sheet.close();render();if(notice)tell(notice);return true;
+  after();if(options.stay)return true;sheet.close();render();
+  if(notice){
+    tell(notice,true);Polish.sound('confirm');
+    Polish.animate($('.hero'),'confirm');
+  }
+  return true;
 }
 addEventListener('storage',e=>{
   if(RacionCloud.current())return;
@@ -174,11 +188,18 @@ sheet.addEventListener('close',()=>{
   if(!sheet.open)sheet.replaceChildren();
 });
 function navigate(to){
+  const changing=to!==tab;
   sheet.close();tab=to;query='';filter='all';render();window.scrollTo(0,0);
+  if(changing){
+    Polish.animate(main,'route');
+    Polish.sound('route');
+  }
 }
 function setDay(k){
   if(!D.validDay(k)){tell('Проверь дату.');return;}
+  const wasDay=day,wasDiary=tab==='diary';
   day=k;opened.clear();navigate('diary');
+  if(wasDiary&&wasDay!==day)Polish.animate($('.hero'),'route');
 }
 function pickDate(){
   modal('Дата дневника','<label>Выбери день'+dateInput(day)+'</label>'+submit("Открыть")+btn("home","Сегодня","secondary"),v=>setDay(v.day));
@@ -212,12 +233,26 @@ function catalog(picking=false){
 function foodList(picking) {
   const tokens=normalize(query).split(/\s+/);
   const items=catalogAll().filter(x=>(filter==='all'||filter==='star'&&db.favorites.includes(x.id)||filter==='mine'&&x.id.startsWith('u'))&&tokens.every(s=>normalize(x.name).includes(s)));
-  return items.map(x=>{
+  return (picking&&!query.trim()&&filter==='all'?recentFoods():'')+(items.map(x=>{
     const custom=x.id.startsWith('u'),star=db.favorites.includes(x.id);
     return '<div class="row item">'+btn('fav:'+x.id,icon('star',21,star),star?'fav selected':'fav',star?'Убрать из избранного':'В избранное')+
     btn((picking?'pick:':'log:')+x.id,'<span>'+esc(x.name)+'<small>'+(x.estimated?'≈ ':'')+fmt(x.k)+' ккал на '+D.units[x.unit]+'</small></span>'+icon('plus'),'product')+
     (custom&&!picking?btn('manage:'+x.id,icon("edit",18),'fav','Редактировать продукт'):'')+'</div>';
-  }).join('')||'<p class="empty">Здесь пока нет продуктов.'+(picking?' Введи данные с упаковки.':' Попробуй другой запрос или создай свой продукт.')+'</p>';
+  }).join('')||'<p class="empty">Здесь пока нет продуктов.'+(picking?' Введи данные с упаковки.':' Попробуй другой запрос или создай свой продукт.')+'</p>');
+}
+function recentFoods(){
+  const examples=[],seen=new Set();
+  for(let i=db.entries.length-1;i>=0&&examples.length<3;i--){
+    const entry=db.entries[i];
+    const label=JSON.stringify([normalize(entry.name),entry.unit,entry.k,entry.p,entry.f,entry.c,entry.estimated]);
+    if(seen.has(label))continue;
+    seen.add(label);examples.push(entry);
+  }
+  if(!examples.length)return '';
+  return '<section class="recents" aria-label="Недавние продукты">'+
+    '<div class="recent-title">'+icon('recent',17)+' Недавние<small>Повторить порцию</small></div>'+
+    examples.map(e=>btn('recent:'+e.id,'<span>'+esc(e.name)+'<small>'+fmt(e.qty)+' '+D.unitLabels[e.unit]+' · '+(e.estimated?'≈ ':'')+kcal(D.sum([e]).k)+' ккал</small></span>'+icon('right',17),'recent-item')).join('')+
+    '</section>';
 }
 function pick(meal) {
   pickMeal=meal;query='';filter='all';
@@ -321,10 +356,13 @@ function stats(){
     '<article class="chart"><div class="row"><b>Всего за неделю</b><b>'+kcal(totals.k)+' ккал</b></div>'+nutrients(totals)+'</article>'+
     (records.some(x=>x.estimated)?'<p class="hint">Включены справочные значения. Суммы приблизительные.</p>':'')+btn("home","К сегодняшнему дню","secondary");
 }
+function soundControl(){
+  return btn('sound','<span class="sound-caption">'+icon(Polish.enabled()?'sound':'mute',20)+'<span>Звуки интерфейса<small>Тихий сигнал при переходе и сохранении</small></span></span><i class="toggle" aria-hidden="true"></i>','setting setting-sound','Звуки интерфейса','role="switch" aria-checked="'+Polish.enabled()+'"'+(!Polish.supported()?' disabled':''));
+}
 function settings(){
   return '<h2>Настройки</h2><section id="account"></section><article class="chart">'+
     btn('goal','<span>Дневная цель<small>'+(db.goal?fmt(db.goal)+' ккал':'Не задана')+'</small></span>'+icon('right'),'setting')+
-    btn('install','<span>Установить приложение<small id="status">'+offlineText+'</small></span>'+icon('install'),'setting')+'</article>'+
+    btn('install','<span>Установить приложение<small id="status">'+offlineText+'</small></span>'+icon('install'),'setting')+'</article><article class="chart"><h3>Интерфейс</h3>'+soundControl()+'</article>'+
     '<article class="chart"><h3>Данные</h3><p>'+(RacionCloud.current()?'Копия содержит открытый облачный дневник. Восстановление заменит его на всех устройствах.':'Гостевые записи хранятся в этом браузере. Перед очисткой данных или сменой устройства сохрани копию.')+'</p>'+
     btn('backup', (storageState==='corrupt'?'Скачать исходные данные':'Скачать копию JSON')+icon('download'),'setting')+btn('restore','Восстановить из файла'+icon('upload'),'setting')+'</article>'+
     '<p class="hint">Встроенные продукты отмечены ≈. Это примерные значения. Сверяй их с этикеткой. Изменение продукта в каталоге не меняет прошлые записи.</p>';
@@ -373,7 +411,11 @@ document.addEventListener('click',e=>{
   switch(a){
     case 'auth':RacionCloud.action(arg);break;
     case 'home':setDay(today());break;
-    case 'diary':case 'products':case 'stats':case 'settings':navigate(a);break;
+    case 'diary':case 'products':case 'stats':case 'settings':
+      if(e.detail===0&&button.closest('nav')){
+        Polish.unlock();navigate(a);document.querySelector('nav [data-act="'+a+'"]')?.focus({preventScroll:true});
+      }else{Polish.unlock();navigate(a);}
+      break;
     case 'plus':pick(mealNow());break;
     case 'add':pick(Number(arg));break;
     case 'day':setDay(arg);break;
@@ -387,7 +429,10 @@ document.addEventListener('click',e=>{
     case 'copy':copyDay();break;
     case 'toggle':{
       const i=Number(arg);if(opened.has(i))opened.delete(i);else opened.add(i);
-      render();break;
+      render();
+      const meal=document.querySelector('[data-act="toggle:'+i+'"]');
+      meal?.focus({preventScroll:true});
+      if(opened.has(i))Polish.animate(meal?.closest('.meal'),'confirm');break;
     }
     case 'close':sheet.close();break;
     case 'filter':{
@@ -399,6 +444,11 @@ document.addEventListener('click',e=>{
     case 'new':manage();break;
     case 'manual':record({name:query,unit:'g'},pickMeal,'add:'+pickMeal);break;
     case 'pick':record(findFood(arg),pickMeal,'add:'+pickMeal);break;
+    case 'recent':{
+      const latest=db.entries.find(x=>x.id===arg);
+      if(latest)record({...D.product(latest),qty:latest.qty,id:'recent'},pickMeal,'add:'+pickMeal);
+      break;
+    }
     case 'log':record(findFood(arg),mealNow());break;
     case 'manage':manage(findFood(arg));break;
     case 'edit':{
@@ -410,6 +460,11 @@ document.addEventListener('click',e=>{
     case 'restore':$('#import').click();break;
     case 'install':install();break;
     case 'update':applyUpdate();break;
+    case 'sound':
+      if(!Polish.toggle()){tell('Не удалось сохранить настройку.');break;}
+      button.setAttribute('aria-checked',String(Polish.enabled()));
+      button.querySelector('svg').outerHTML=icon(Polish.enabled()?'sound':'mute',20);
+      break;
   }
 });
 let previous=today();
