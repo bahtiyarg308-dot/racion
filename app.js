@@ -90,12 +90,14 @@ function journal(){
   return '<section>'+titleDate()+'<div class="week">'+week(day).map((k,i)=>btn("day:"+k,'<small>'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]+'</small><b>'+Number(k.slice(-2))+'</b>',(day===k?'active ':'')+(byDay(k).length?'marked':''),dateText(k),!D.validDay(k)?'disabled':day===k?'aria-current="date"':'')).join("")+'</div>'+
     '<article class="hero"><div class="energy"><div><strong>Энергия за день'+(list.some(x=>x.estimated)?' ≈':'')+'</strong><h1>'+kcal(t.k)+' <span>ккал</span></h1>'+btn("goal",goal+icon("edit",14),"goal")+'</div>'+gauge(db.goal===null?null:Math.min(1,t.k/db.goal))+'</div>'+nutrients(t)+'</article>'+
     RacionProgress.remaining(t,db.goal,progressState().data.protein,kcal,btn)+'</section>'+
-    '<section class="meals"><div class="row"><h2>Приёмы пищи</h2>'+btn('copy',icon('repeat',18)+' Повторить','link')+'</div>'+
+    '<section class="meals"><div class="row"><h2>Приёмы пищи</h2><div class="mealset-actions">'+btn('mealsets','Наборы','link')+btn('copy',icon('repeat',17)+' Повторить','link')+'</div></div>'+
+    quickMealSets()+
     D.meals.map((name,i)=>{
       const items=list.filter(x=>x.meal===i), active=items.length>0;
       const label=active?(items.some(x=>x.estimated)?"≈ ":"")+kcal(D.sum(items).k)+' ккал':'Нет записей';
       return '<article class="meal"><div class="row">'+btn((active?'toggle:':'add:')+i,'<svg aria-hidden="true" width="46" height="46" viewBox="0 0 52 52">'+food[i]+'</svg><div><b>'+name+'</b><small>'+label+'</small></div>'+(active?icon(opened.has(i)?'down':'right',16):''),'mealname','',active?'aria-expanded="'+opened.has(i)+'"':'')+btn('add:'+i,icon('plus',23),'round','Добавить: '+name)+'</div>'+
-      (opened.has(i)?items.map(x=>btn('edit:'+x.id,'<span>'+esc(x.name)+'<small>'+fmt(x.qty)+' '+D.unitLabels[x.unit]+'</small></span><b>'+(x.estimated?'≈ ':'')+kcal(D.sum([x]).k)+' ккал</b>'+icon('edit',16),'entry')).join(''):'')+'</article>';
+      (opened.has(i)&&active?items.map(x=>btn('edit:'+x.id,'<span>'+esc(x.name)+'<small>'+fmt(x.qty)+' '+D.unitLabels[x.unit]+'</small></span><b>'+(x.estimated?'≈ ':'')+kcal(D.sum([x]).k)+' ккал</b>'+icon('edit',16),'entry')).join('')+
+        btn('mealset-save:'+i,icon('plus',15)+' Сохранить набор','mealset-save'):'')+'</article>';
     }).join('')+'</section>';
 }
 function render(){
@@ -186,6 +188,12 @@ async function commit(changes,notice,after=()=>{},options={}){
   return true;
 }
 addEventListener('storage',e=>{
+  if(e.storageArea===localStorage&&e.key?.startsWith(RacionMealSets.prefix)){
+    if(!sheet.open&&tab==='diary'){
+      try{if(e.key===RacionMealSets.scope(RacionCloud.current()))render();}catch{}
+    }
+    return;
+  }
   if(e.storageArea===localStorage&&e.key?.startsWith(RacionProgress.prefix)){
     if(e.key===progressState().key&&!sheet.open)render();
     return;
@@ -273,6 +281,33 @@ function removeWeight(k){
   if(!snapshot.ok||!snapshot.data.weight.some(x=>x.day===k))return tell('Запись уже недоступна.');
   confirmAction('Удалить запись веса?','Будет удалено только местное измерение за '+dateText(k)+'.','Удалить',
     ()=>finishProgress(snapshot,{...snapshot.data,weight:snapshot.data.weight.filter(x=>x.day!==k)},'Запись удалена'));
+}
+function quickMealSets(){
+  try{
+    const session=RacionCloud.current();
+    const sets=RacionMealSets.read(()=>localStorage,RacionMealSets.scope(session)).data.slice(0,2);
+    return sets.length?'<div class="mealset-quick" aria-label="Быстрый повтор набора">'+sets.map(set=>
+      btn('mealset-repeat:'+set.id,icon('recent',17)+'<span>'+esc(set.name)+'</span>','mealset-chip')).join('')+'</div>':'';
+  }catch{return '';}
+}
+function mealSetAction(action,arg){
+  try{
+    const controller=RacionMealSets.start({
+      session:RacionCloud.current(), current:RacionCloud.current, busy:RacionCloud.busy,
+      storage:()=>localStorage, lock:navigator.locks?(key,run)=>navigator.locks.request(key,run):null,
+      day, modal, btn, icon, esc, fmt, input, numberInput, dateInput, option, nutrients, submit,
+      finish(message){sheet.close();render();tell(message,true);Polish.sound('confirm');},
+      write(entries,targetDay,targetMeal){
+        return commit({entries:[...db.entries,...entries]},'Набор добавлен',()=>{
+          tab='diary';if(day!==targetDay)opened.clear();day=targetDay;opened.add(targetMeal);window.scrollTo(0,0);
+        });
+      }
+    });
+    if(action==='mealsets')controller.show();
+    else if(action==='mealset-save'){const meal=Number(arg);controller.capture(byDay(day).filter(x=>x.meal===meal),meal);}
+    else if(action==='mealset-repeat')controller.edit(arg);
+    else if(action==='mealset-remove')controller.remove(arg);
+  }catch(err){tell(err.message);}
 }
 function copyDay(){
   const form=modal('Повторить день','<label>Взять записи за'+dateInput(day===D.minDay?D.shift(day,1):D.shift(day,-1))+'</label><p id="copyLabel"></p>'+submit('Копировать'),v=>{
@@ -527,6 +562,8 @@ document.addEventListener('click',e=>{
     case 'weight-remove':removeWeight(arg);break;
     case 'date':pickDate();break;
     case 'copy':copyDay();break;
+    case 'mealsets':case 'mealset-save':case 'mealset-repeat':case 'mealset-remove':
+      Polish.unlock();mealSetAction(a,arg);break;
     case 'toggle':{
       const i=Number(arg);if(opened.has(i))opened.delete(i);else opened.add(i);
       render();

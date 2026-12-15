@@ -263,3 +263,30 @@ nav .current svg{filter:drop-shadow(0 2px 6px #ff59694d)}
 .add-shortcuts-v5{grid-template-columns:repeat(3,minmax(0,1fr))}
 .add-shortcuts-v5 button.secondary{white-space:normal;line-height:1.26;overflow-wrap:normal;min-width:0}
 @media (max-width:365px){.add-shortcuts-v5 button.secondary{padding:9px 3px;font-size:12px}.add-shortcuts-v5 button.secondary svg{width:15px;height:15px}}
+
+/* Saved meals reuse existing dark diary controls. */
+.mealset-actions{display:flex;align-items:center;gap:12px}
+.mealset-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:2px 0 11px}
+.mealset-chip{justify-content:flex-start;min-width:0;background:#ff687912;color:#ff8c99;border:1px solid #ff68792e;border-radius:13px;font-size:13px;font-weight:550;padding:7px 10px}
+.mealset-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mealset-save{width:100%;justify-content:flex-start;border-top:1px solid var(--line);font-size:13px;color:var(--red)}
+.mealset-list,.mealset-edit,.mealset-capture,.mealset-total{min-width:0;border:1px solid var(--line);border-radius:16px;padding:4px 12px}
+.mealset-list .row{gap:8px}
+.mealset-list .row+.row,.mealset-amount+.mealset-amount,.mealset-capture p+p{border-top:1px solid var(--line)}
+.mealset-open{min-width:0;flex:1;justify-content:space-between;font-size:15px;font-weight:550;padding:8px 0}
+.mealset-open span,.mealset-capture span,.mealset-amount span,.mealset-title{overflow-wrap:anywhere;min-width:0}
+.mealset-open small,.mealset-amount small{margin-top:3px}
+.mealset-open svg,.mealset-list .round{color:var(--red)}
+.mealset-edit{padding:0 12px}
+.mealset-edit .mealset-amount{display:grid;grid-template-columns:minmax(0,1fr) minmax(84px,24%);align-items:center;gap:8px;padding:9px 0}
+.mealset-amount input{text-align:center}
+.mealset-capture p{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 0}
+.mealset-capture small{white-space:nowrap}
+.mealset-title{font-size:19px;font-weight:550;color:#ff8792}
+.mealset-total{background:var(--soft);padding:11px 12px}
+.mealset-total>b{display:block;color:#ff8792;font-size:21px;padding-bottom:8px}
+.mealset-total .macros,.mealset-total .macros div{border-color:var(--line)}
+.mealset-total .macros small{color:var(--muted)}
+.mealset-blank{background:var(--soft);border-radius:14px;padding:12px}
+@media(max-width:365px){.mealset-actions{gap:8px}.mealset-actions .link{font-size:12px}}
+
