@@ -2,6 +2,8 @@
 "use strict";
 const Diary = (() => {
   const scale = 1_000_000;
+  const minDay = "1900-01-01", maxDay = "9999-12-31";
+  const fields = ["k","p","f","c"];
   const macros = ["p", "f", "c"];
   const meals = ["Завтрак", "Обед", "Ужин", "Перекус"];
   const units = {g:"100 г", ml:"100 мл", portion:"порцию"};
@@ -9,15 +11,17 @@ const Diary = (() => {
   const key = "racion:diary:v1";
   const fresh = () => ({version:1, goal:null, entries:[], products:[], favorites:[]});
   const dateKey = (d = new Date()) => [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
-  const asDate = key => new Date(key + "T12:00:00");
+  const asDate = key => new Date(key + "T12:00:00Z");
+  const utcKey = d => [String(d.getUTCFullYear()).padStart(4,"0"),String(d.getUTCMonth()+1).padStart(2,"0"),String(d.getUTCDate()).padStart(2,"0")].join("-");
   const shift = (key,n) => {
     const d = asDate(key);
-    d.setDate(d.getDate()+n);
-    return dateKey(d);
+    d.setUTCDate(d.getUTCDate()+n);
+    return utcKey(d);
   };
   function validDay(key) {
-    return typeof key === "string" && /^\d{4}-\d\d-\d\d$/.test(key) && key >= "1900-01-01" && key <= "9999-12-31" && dateKey(asDate(key)) === key;
+    return typeof key === "string" && /^\d{4}-\d\d-\d\d$/.test(key) && key >= minDay && key <= maxDay && utcKey(asDate(key)) === key;
   }
+  const week = day => Array.from({length:7},(_,i)=>shift(day,i-(asDate(day).getUTCDay()+6)%7));
   const parse = (s) => {
     s = String(s).trim().replace(",",".");
     if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(s)) return NaN;
@@ -29,7 +33,7 @@ const Diary = (() => {
     return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max && Math.round(v*100)/100 === v;
   }
   function product(raw) {
-    if (!raw || typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 64 || /[\u0000-\u001f]/.test(raw.name)) fail("Укажи название до 64 символов.");
+    if (!raw || typeof raw !== "object" || typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 64 || /[\u0000-\u001f]/.test(raw.name)) fail("Укажи название до 64 символов.");
     if (!["g","ml","portion"].includes(raw.unit)) fail("Выбери единицу измерения.");
     const portion = raw.unit === "portion";
     const max = portion ? 5000 : 1000;
@@ -65,15 +69,18 @@ const Diary = (() => {
     return {version:1, goal:raw.goal, entries, products, favorites};
   }
   function sum(entries) {
-    const totals = {k:0,p:0,f:0,c:0,missing:{p:0,f:0,c:0},length:entries.length};
+    const totals = {missing:{p:0,f:0,c:0}, length:entries.length, estimated:false};
+    const micro = {k:0n,p:0n,f:0n,c:0n};
     for (const e of entries) {
-      const q = Math.round(e.qty*100) * (e.unit==="portion" ? 100 : 1);
-      for (const n of ["k",...macros]) {
+      const qty = Math.round(e.qty*100) * (e.unit==="portion" ? 100 : 1);
+      for (const n of fields) {
         if (e[n] === null) totals.missing[n]++;
-        else totals[n] += q * Math.round(e[n]*100);
+        else micro[n] += BigInt(qty * Math.round(e[n]*100));
       }
+      totals.estimated ||= e.estimated === true;
     }
-    for (const n of ["k",...macros]) totals[n] /= scale;
+    // Per-entry products are safe JS integers; BigInt avoids overflow when aggregating.
+    for (const n of fields) totals[n] = Number(micro[n]) / scale;
     return totals;
   }
   // Generic estimates. A packaged food's own label takes precedence.
@@ -132,6 +139,6 @@ const Diary = (() => {
     ["Чай чёрный без сахара",1,0,0,0.3,"ml"],
     ["Сок яблочный",46,0.1,0.1,11.3,"ml"]
   ].map(([name,k,p,f,c,unit="g"],i)=>({id:"base"+i,...product({name,k,p,f,c,unit,estimated:true})}));
-  return {meals,macros,units,unitLabels,key,base,fresh,dateKey,asDate,shift,validDay,parse,id,product,entry,validate,sum};
+  return {meals,macros,units,unitLabels,key,base,fresh,dateKey,minDay,maxDay,asDate,shift,week,validDay,parse,id,product,entry,validate,sum};
 })();
 if (typeof module !== "undefined") module.exports=Diary;

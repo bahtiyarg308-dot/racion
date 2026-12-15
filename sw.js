@@ -1,7 +1,9 @@
 "use strict";
 const scope = self.registration.scope;
 const prefix = "racion-shell:" + scope + ":";
-const cacheName = prefix + "1";
+const version = "2";
+const bridgeFromV1 = version === "2";
+const cacheName = prefix + version;
 const shell = new URL("index.html", scope).href;
 const urls = new Set([
   "index.html", "style.css", "core.js", "app.js", "manifest.webmanifest",
@@ -11,9 +13,17 @@ const urls = new Set([
 ].map(p => new URL(p, scope).href));
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(cacheName).then(cache =>
-    cache.addAll([...urls].map(url => new Request(url, {cache:"reload"})))
-  ));
+  e.waitUntil((async () => {
+    const cache=await caches.open(cacheName);
+    await cache.addAll([...urls].map(url => new Request(url, {cache:"reload"})));
+    // v1 has no update UI. Serve v2 on next open without reloading any active v1 page.
+    if(bridgeFromV1)await self.skipWaiting();
+  })());
+});
+self.addEventListener("message", e => {
+  if(e.data?.type === "RACION_ACTIVATE" && e.source && e.source.url?.startsWith(scope)){
+    e.waitUntil(self.skipWaiting());
+  }
 });
 self.addEventListener("activate", e => {
   e.waitUntil((async () => {

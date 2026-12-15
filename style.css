@@ -142,3 +142,6 @@ main:not(.diary){margin:24px auto 0;max-width:650px}
 @media(hover:hover){button:hover{filter:brightness(1.12)}.item:hover,.entry:hover{background:#ffffff08}}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:rise .19s ease-out}@keyframes rise{from{transform:translateY(12px);opacity:.5}}}
 
+
+#warning:not([hidden]), #update:not([hidden]){margin:12px 0}
+#update .update-button{width:auto;min-height:44px;padding:8px 14px;color:var(--red)}
