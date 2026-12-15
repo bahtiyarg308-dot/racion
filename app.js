@@ -1,6 +1,8 @@
 "use strict";
 const D = Diary, $ = s=>document.querySelector(s), main=$("#main"), sheet=$("#sheet");
+let disposeBarcode = null;
 const paths = {
+  barcode:"M3 5v14m4-14v14m4-14v14m5-14v14m5-14v14",
   diary:"M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM8 3v18m4-13h5m-5 4h3",
   stats:"M4 20v-7m8 7V4m8 16V9", plus:"M12 5v14M5 12h14",
   products:"M3 9h18l-2 10q0 2-2 2H7q-2 0-2-2L3 9ZM6 9l4-6m8 6-4-6M9 13v4m6-4v4",
@@ -36,6 +38,8 @@ const today=()=>D.dateKey();
 const dateText=k=>!D.validDay(k)?'Дата вне диапазона':D.asDate(k).toLocaleDateString('ru-RU',{timeZone:'UTC',day:'numeric',month:'long',year:k.slice(0,4)!==today().slice(0,4)?'numeric':undefined});
 const week=D.week;
 const byDay=k=>db.entries.filter(x=>x.day===k);
+const progressStorage=()=>localStorage;
+const progressState=()=>RacionProgress.read(RacionCloud.current(),progressStorage);
 let db=D.fresh(), day=today(), tab='diary', opened=new Set(), persisted=null, storageState='ok', externalChange=false;
 function warning(text=''){
   $("#warning").hidden=!text;
@@ -61,6 +65,9 @@ function switchDiary(next){
   day=today();opened.clear();query='';filter='all';pickMeal=0;tab='diary';
   sheet.close();sheet.replaceChildren();$('#import').value='';render();window.scrollTo(0,0);
 }
+function replaceCloudDiary(next){
+  db=next;render();
+}
 function gauge(progress) {
   const ticks=Array.from({length:53},(_,i)=>'<path transform="rotate('+(-130+5*i)+' 80 80)" d="M80 9v'+(i%4?'6':'10')+'"/>').join('');
   return '<svg class="gauge" aria-hidden="true" viewBox="0 0 160 160" fill="none" stroke="currentColor">'+
@@ -79,10 +86,10 @@ function titleDate(){
   return '<div class="date">'+btn('shift:-1',icon('left'),'round','Предыдущий день',day===D.minDay?'disabled':'')+btn('date',(day===today()?'Сегодня, ':'')+dateText(day)+icon('down',16),'datebutton')+btn('shift:1',icon('right'),'round','Следующий день',day===D.maxDay?'disabled':'')+'</div>';
 }
 function journal(){
-  const list=byDay(day), t=D.sum(list), gap=db.goal===null?null:db.goal-t.k;
-  const goal=gap===null?"Задать цель":gap===0?"Цель достигнута":(gap<0?"Сверх цели: ":"Осталось ")+kcal(Math.abs(gap))+" ккал";
+  const list=byDay(day), t=D.sum(list), goal=db.goal===null?"Задать цель":"Цель по калориям";
   return '<section>'+titleDate()+'<div class="week">'+week(day).map((k,i)=>btn("day:"+k,'<small>'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]+'</small><b>'+Number(k.slice(-2))+'</b>',(day===k?'active ':'')+(byDay(k).length?'marked':''),dateText(k),!D.validDay(k)?'disabled':day===k?'aria-current="date"':'')).join("")+'</div>'+
-    '<article class="hero"><div class="energy"><div><strong>Энергия за день'+(list.some(x=>x.estimated)?' ≈':'')+'</strong><h1>'+kcal(t.k)+' <span>ккал</span></h1>'+btn("goal",goal+icon("edit",14),"goal")+'</div>'+gauge(db.goal===null?null:t.k/db.goal)+'</div>'+nutrients(t)+'</article></section>'+
+    '<article class="hero"><div class="energy"><div><strong>Энергия за день'+(list.some(x=>x.estimated)?' ≈':'')+'</strong><h1>'+kcal(t.k)+' <span>ккал</span></h1>'+btn("goal",goal+icon("edit",14),"goal")+'</div>'+gauge(db.goal===null?null:Math.min(1,t.k/db.goal))+'</div>'+nutrients(t)+'</article>'+
+    RacionProgress.remaining(t,db.goal,progressState().data.protein,kcal,btn)+'</section>'+
     '<section class="meals"><div class="row"><h2>Приёмы пищи</h2>'+btn('copy',icon('repeat',18)+' Повторить','link')+'</div>'+
     D.meals.map((name,i)=>{
       const items=list.filter(x=>x.meal===i), active=items.length>0;
@@ -118,10 +125,12 @@ function tell(message,success=false){
   clearTimeout(toastId);toastId=setTimeout(()=>area.hidden=true,3200);
 }
 function modal(title,body,save,back=''){
+  disposeBarcode?.();disposeBarcode=null;
   $('#toast').hidden=true;
   sheet.innerHTML='<div class="row heading">'+(back?btn(back,icon("left"),"round","Назад"):'')+
     '<h2 id="sheetTitle">'+title+'</h2>'+btn('close',icon('close'),'round','Закрыть')+'</div>'+
-    '<form>'+body+'<p id="error" role="alert" hidden></p></form>';
+    '<form>'+body+(RacionCloud.current()?'<p id="cloudFormStatus" class="hint" role="status"></p>':'')+'<p id="error" role="alert" hidden></p></form>';
+  RacionCloud.drawStatus();
   const form=sheet.querySelector('form');
   form.onsubmit=async e=>{
     e.preventDefault();
@@ -177,6 +186,10 @@ async function commit(changes,notice,after=()=>{},options={}){
   return true;
 }
 addEventListener('storage',e=>{
+  if(e.storageArea===localStorage&&e.key?.startsWith(RacionProgress.prefix)){
+    if(e.key===progressState().key&&!sheet.open)render();
+    return;
+  }
   if(RacionCloud.current())return;
   if(e.storageArea!==localStorage || (e.key!==D.key&&e.key!==null))return;
   if(sheet.open){externalChange=true;return;}
@@ -186,6 +199,7 @@ sheet.addEventListener('cancel',e=>{if(sheet.querySelector('form')?.dataset.busy
 sheet.addEventListener('close',()=>{
   if(!RacionCloud.current()&&externalChange){readLocal();render();}
   if(!sheet.open)sheet.replaceChildren();
+  RacionCloud.afterDialog();
 });
 function navigate(to){
   const changing=to!==tab;
@@ -209,6 +223,57 @@ function goalForm(){
     '<p>Необязательно. Эта цель отображается для всех дней. Оставь поле пустым, чтобы убрать цель.</p>'+submit('Сохранить'),
     v=>commit({goal:v.goal.trim()?D.parse(v.goal):null},'Цель обновлена'));
 }
+function proteinLabel(){
+  const {ok,data}=progressState();
+  return !ok?"Недоступна":data.protein===null?"Не задана":fmt(data.protein)+" г";
+}
+function finishProgress(snapshot,next,notice){
+  const save=()=>{
+    if(RacionCloud.busy())throw new Error('Режим дневника меняется. Попробуй снова.');
+    RacionProgress.write(snapshot,next,RacionCloud.current(),progressStorage);
+  };
+  return (navigator.locks?navigator.locks.request("racion-progress-write",save):Promise.resolve().then(save)).then(()=>{
+    sheet.close();render();tell(notice,true);
+  });
+}
+function proteinForm(){
+  const snapshot=progressState();
+  if(!snapshot.ok)return tell('Локальные данные прогресса недоступны.');
+  modal('Цель по белку','<label>Белки, г в день'+numberInput('protein',snapshot.data.protein,'Без цели')+'</label>'+
+    '<p class="hint">Необязательно. Цель сохраняется только в этом браузере для открытого дневника, не синхронизируется и не входит в копию дневника. Оставь поле пустым, чтобы убрать цель.</p>'+submit('Сохранить'),v=>{
+      const protein=v.protein.trim()?D.parse(v.protein):null;
+      if(protein!==null&&!(protein>0&&protein<=9999))throw new Error('Укажи цель числом больше нуля. Достаточно двух знаков после запятой.');
+      return finishProgress(snapshot,{...snapshot.data,protein},'Цель по белку обновлена');
+    });
+}
+function weightForm(selected){
+  const snapshot=progressState();
+  if(!snapshot.ok)return tell('Локальные данные прогресса недоступны.');
+  const date=D.validDay(selected)&&selected<=today()?selected:today(), find=k=>snapshot.data.weight.find(x=>x.day===k);
+  const form=modal('Записать вес','<label>Дата'+dateInput(date)+'</label>'+
+    '<label>Вес, кг'+numberInput('kg',find(date)?.kg,'Например, 84,2')+'</label>'+
+    '<p class="hint">Одна запись за день. Вес сохраняется только в этом браузере для открытого дневника, не синхронизируется и не входит в копию дневника.</p>'+
+    submit('Сохранить')+(find(date)?btn('weight-remove:'+date,'Удалить запись за эту дату','danger'):''),
+    v=>{
+      if(!D.validDay(v.day)||v.day>today())throw new Error('Выбери сегодняшнюю или прошедшую дату.');
+      const kg=D.parse(v.kg);
+      if(!(kg>0&&kg<=999))throw new Error('Укажи вес числом больше нуля в килограммах. Достаточно двух знаков после запятой.');
+      return finishProgress(snapshot,{...snapshot.data,weight:[...snapshot.data.weight.filter(x=>x.day!==v.day),{day:v.day,kg}]},'Вес записан');
+    });
+  form.elements.day.max=today();
+  form.elements.day.addEventListener('change',()=>{
+    const k=form.elements.day.value;
+    form.elements.kg.value=find(k)?.kg??'';
+    const remove=form.querySelector('[data-act^="weight-remove:"]');
+    if(remove){remove.hidden=!find(k);remove.dataset.act='weight-remove:'+k;}
+  });
+}
+function removeWeight(k){
+  const snapshot=progressState();
+  if(!snapshot.ok||!snapshot.data.weight.some(x=>x.day===k))return tell('Запись уже недоступна.');
+  confirmAction('Удалить запись веса?','Будет удалено только местное измерение за '+dateText(k)+'.','Удалить',
+    ()=>finishProgress(snapshot,{...snapshot.data,weight:snapshot.data.weight.filter(x=>x.day!==k)},'Запись удалена'));
+}
 function copyDay(){
   const form=modal('Повторить день','<label>Взять записи за'+dateInput(day===D.minDay?D.shift(day,1):D.shift(day,-1))+'</label><p id="copyLabel"></p>'+submit('Копировать'),v=>{
     const from=byDay(v.day);
@@ -224,10 +289,10 @@ function copyDay(){
   form.oninput=sync;sync();
 }
 function catalog(picking=false){
-  return '<div class="library">'+(picking?'':'<div class="row"><h2>Продукты</h2>'+btn("new",icon("plus",18)+" Создать","link")+'</div>')+
+  return '<div class="library">'+(picking?'':'<div class="row"><h2>Продукты</h2><div class="recipe-actions">'+btn("recipe:catalog",icon("products",17)+" Рецепт","link")+btn("new",icon("plus",18)+" Продукт","link")+'</div></div>')+
     '<label class="search">'+icon('search')+input('search',query,'placeholder="Найти продукт" aria-label="Поиск продуктов" maxlength="64" autocomplete="off"')+'</label>'+
     '<div class="filters">'+[['all','Все'],['star','Избранное'],['mine','Свои']].map(([i,n])=>btn('filter:'+i,n,i===filter?'selected':'')).join('')+'</div>'+
-    (picking?btn('manual',icon('plus',18)+' Ввести с упаковки','secondary'):'')+
+    (picking?'<div class="add-shortcuts add-shortcuts-v5">'+btn('barcode',icon('barcode',18)+' Штрихкод','secondary scan-button')+btn('manual',icon('plus',18)+' С упаковки','secondary','Ввести с упаковки')+btn("recipe:meal",icon("products",18)+" Рецепт","secondary")+'</div>':'')+
     '<p class="hint">≈ Справочные значения. Если на упаковке другие цифры, укажи их при добавлении.</p><div id="foods">'+foodList(picking)+'</div></div>';
 }
 function foodList(picking) {
@@ -258,6 +323,14 @@ function pick(meal) {
   pickMeal=meal;query='';filter='all';
   modal(D.meals[meal],catalog(true));
 }
+function openBarcode() {
+  const meal=pickMeal;
+  const form=modal('По штрихкоду',RacionBarcode.markup,null,'add:'+meal);
+  disposeBarcode=RacionBarcode.mount(form,sheet,{
+    onManual:()=>record({unit:'g'},meal,'barcode'),
+    onPick:x=>record(x,meal,'barcode')
+  });
+}
 async function favorite(id,button){
   const stars=db.favorites.includes(id)?db.favorites.filter(x=>x!==id):[...db.favorites,id];
   const wasOpen=sheet.open;
@@ -286,6 +359,25 @@ function readLabel(v,original) {
   for(const m of D.macros)label[m]=v[m].trim()?D.parse(v[m]):null;
   label.estimated=!!original.estimated && !v.verified;
   return D.product(label);
+}
+function startRecipe(fromMeal){
+  const origin=RacionCloud.current();
+  RacionRecipe.open({
+    products:catalogAll(), day, meal:fromMeal?pickMeal:mealNow(),
+    modal, esc, fmt, input, numberInput, dateInput, option, icon, submit, tell,
+    save(product,entry){
+      if(origin!==RacionCloud.current()||RacionCloud.busy()){
+        return tell('Режим дневника изменился. Рецепт не сохранён. Открой форму заново.');
+      }
+      const changes={products:[product,...db.products]};
+      if(entry)changes.entries=[...db.entries,entry];
+      return commit(changes,entry?'Блюдо и порция сохранены':'Блюдо сохранено в «Свои»',()=>{
+        if(entry){tab='diary';if(day!==entry.day)opened.clear();day=entry.day;opened.add(entry.meal);}
+        else{tab='products';filter='mine';query='';}
+        window.scrollTo(0,0);
+      });
+    }
+  });
 }
 function manage(x={name:query,unit:'g'}){
   const form=modal(x.id?'Свой продукт':'Новый продукт',labelFields(x)+submit('Сохранить')+(x.id?btn('forget:'+x.id,'Удалить продукт','danger'):''),v=>{
@@ -316,9 +408,10 @@ function record(x,meal,back=''){
   const form=modal(editing?'Изменить запись':'Добавить в дневник',
     '<div class="pair"><label>Приём пищи<select name="meal">'+D.meals.map((n,i)=>option(i,n,i===meal)).join('')+'</select></label>'+
     '<label>Дата'+dateInput(day)+'</label></div>'+
+    (x.barcodeSource?'<p class="hint">Данные сверены с этикеткой. Источник карточки: <a class="barcode-source" href="https://world.openfoodfacts.org/product/'+esc(x.barcodeSource)+'" target="_blank" rel="noopener noreferrer">Open Food Facts</a>.</p>':'')+
     (manual?labelFields(x):'<details><summary>'+esc(x.name)+'<small>'+(x.estimated?'≈ ':'')+fmt(x.k)+' ккал на '+D.units[x.unit]+' · Изменить</small></summary>'+labelFields(x)+'</details>')+
     '<label><span id="qtyLabel"></span>'+numberInput('qty',qty)+'</label><div id="calc"></div>'+
-    '<label class="checkbox"><input type="checkbox" name="reuse" '+(manual?'checked':'')+'>Сохранить как свой продукт</label>'+
+    '<label class="checkbox"><input type="checkbox" name="reuse" '+(manual&&!x.barcodeSource?'checked':'')+'>Сохранить как свой продукт</label>'+
     submit(editing?'Сохранить изменения':'Добавить')+
     (editing?btn('delete:'+x.id,icon('trash',19)+'Удалить запись','danger'):''),
     v=>{
@@ -347,14 +440,14 @@ function record(x,meal,back=''){
 }
 
 function stats(){
-  const span=week(day), daily=span.map(k=>D.sum(byDay(k))), max=Math.max(1,...daily.map(d=>d.k));
-  const records=db.entries.filter(e=>span.includes(e.day)), totals=D.sum(records), count=daily.filter(d=>d.length).length;
+  const span=week(day), data=RacionProgress.weekly(db.entries,span), {daily,totals}=data, max=Math.max(1,...daily.map(d=>d.k));
   return '<h2>Итоги недели</h2><div class="date">'+btn('week:-7',icon('left'),'round','Предыдущая неделя',D.validDay(D.shift(day,-7))?'':'disabled')+'<b>'+dateText(span.find(D.validDay))+' – '+dateText(span.filter(D.validDay).at(-1))+'</b>'+btn('week:7',icon('right'),'round','Следующая неделя',D.validDay(D.shift(day,7))?'':'disabled')+'</div>'+
-    '<article class="chart"><small>В среднем за день с записями</small><h1>'+(count?kcal(totals.k/count):'—')+' <span>ккал</span></h1>'+
+    RacionProgress.averages(data,kcal)+
+    '<article class="chart progress-bars"><h3>Калории по дням</h3>'+
     '<div class="bars">'+daily.map((d,i)=>btn("day:"+span[i],'<b>'+(d.length?kcal(d.k):'–')+'</b><i style="height:'+Math.max(d.length?4:1,115*d.k/max)+'px"></i><small>'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]+'</small>',d.length?'used':'',dateText(span[i]),D.validDay(span[i])?'':'disabled')).join('')+'</div>'+
-    '<p class="hint">'+(count?'Дней с записями: '+count+' из 7.':'За эту неделю ещё нет записей.')+' Нажми на столбец, чтобы открыть день.</p></article>'+
-    '<article class="chart"><div class="row"><b>Всего за неделю</b><b>'+kcal(totals.k)+' ккал</b></div>'+nutrients(totals)+'</article>'+
-    (records.some(x=>x.estimated)?'<p class="hint">Включены справочные значения. Суммы приблизительные.</p>':'')+btn("home","К сегодняшнему дню","secondary");
+    '<p class="hint">Нажми на столбец, чтобы открыть день.</p></article>'+
+    (data.count?'<article class="chart"><div class="row"><b>Всего за неделю</b><b>'+kcal(totals.k)+' ккал</b></div>'+nutrients(totals)+'</article>':'')+
+    RacionProgress.weightCard(progressState(),today(),btn)+btn("home","К сегодняшнему дню","secondary");
 }
 function soundControl(){
   return btn('sound','<span class="sound-caption">'+icon(Polish.enabled()?'sound':'mute',20)+'<span>Звуки интерфейса<small>Тихий сигнал при переходе и сохранении</small></span></span><i class="toggle" aria-hidden="true"></i>','setting setting-sound','Звуки интерфейса','role="switch" aria-checked="'+Polish.enabled()+'"'+(!Polish.supported()?' disabled':''));
@@ -362,6 +455,7 @@ function soundControl(){
 function settings(){
   return '<h2>Настройки</h2><section id="account"></section><article class="chart">'+
     btn('goal','<span>Дневная цель<small>'+(db.goal?fmt(db.goal)+' ккал':'Не задана')+'</small></span>'+icon('right'),'setting')+
+    btn('protein-goal','<span>Цель по белку<small>'+proteinLabel()+' · только здесь</small></span>'+icon('right'),'setting')+
     btn('install','<span>Установить приложение<small id="status">'+offlineText+'</small></span>'+icon('install'),'setting')+'</article><article class="chart"><h3>Интерфейс</h3>'+soundControl()+'</article>'+
     '<article class="chart"><h3>Данные</h3><p>'+(RacionCloud.current()?'Копия содержит открытый облачный дневник. Восстановление заменит его на всех устройствах.':'Гостевые записи хранятся в этом браузере. Перед очисткой данных или сменой устройства сохрани копию.')+'</p>'+
     btn('backup', (storageState==='corrupt'?'Скачать исходные данные':'Скачать копию JSON')+icon('download'),'setting')+btn('restore','Восстановить из файла'+icon('upload'),'setting')+'</article>'+
@@ -381,13 +475,16 @@ function backup(){
 }
 $('#import').onchange=async e=>{
   const session=RacionCloud.current();
+  const revision=session?.revision;
   const file=e.target.files[0];e.target.value='';if(!file)return;
   try{
     if(file.size>10000000)return tell('Файл копии не должен превышать 10 МБ. Данные не изменены.');
     let next;
     try{next=D.validate(JSON.parse((await file.text()).trim()));}
     catch{return tell('Копия повреждена или имеет неподдерживаемый формат. Данные не изменены.');}
-    if(session!==RacionCloud.current()||sheet.open||RacionCloud.busy())return;
+    if(session!==RacionCloud.current()||revision!==session?.revision||sheet.open||RacionCloud.busy()){
+      if(!sheet.open)tell('Дневник изменился. Выбери файл заново.');return;
+    }
     confirmAction('Восстановить копию?',(session?'Файл будет отправлен в аккаунт '+session.user.email+' и заменит облачные данные на всех устройствах. ':'')+'В файле '+next.entries.length+' записей и '+next.products.length+' своих продуктов. Текущий дневник, продукты и цель будут заменены. Если они ещё нужны, сначала скачай исходные данные.','Заменить данные',
       ()=>commit(next,'Копия восстановлена',()=>{day=today();tab='diary';opened.clear();},{recovery:true}));
   }catch{tell('Не удалось прочитать копию. Данные не изменены.');}
@@ -425,6 +522,9 @@ document.addEventListener('click',e=>{
       if(D.validDay(k)){day=k;render();}break;
     }
     case 'goal':goalForm();break;
+    case 'protein-goal':proteinForm();break;
+    case 'weight':weightForm(arg);break;
+    case 'weight-remove':removeWeight(arg);break;
     case 'date':pickDate();break;
     case 'copy':copyDay();break;
     case 'toggle':{
@@ -441,7 +541,9 @@ document.addEventListener('click',e=>{
       container.querySelector('#foods').innerHTML=foodList(sheet.open);break;
     }
     case 'fav':favorite(arg,button);break;
+    case 'recipe':startRecipe(arg==='meal');break;
     case 'new':manage();break;
+    case 'barcode':openBarcode();break;
     case 'manual':record({name:query,unit:'g'},pickMeal,'add:'+pickMeal);break;
     case 'pick':record(findFood(arg),pickMeal,'add:'+pickMeal);break;
     case 'recent':{

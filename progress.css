@@ -1,0 +1,28 @@
+/* Progress: matte cards, one accent, and neutral readings. */
+.progress-day,.progress-week,.progress-weight{gap:12px}
+.progress-day .row,.progress-weight .row{gap:10px;flex-wrap:wrap}
+.progress-day .row .link{min-height:44px}
+.progress-kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:0}
+.progress-kpis>div{display:grid;gap:4px;padding:10px 12px;border:1px solid #ffffff0f;border-radius:12px;background:#ffffff06;overflow-wrap:anywhere;min-width:0}
+.progress-kpis dt,.progress-remaining>span{font-size:13px;color:#c5c6cd;margin:0}
+.progress-kpis dd,.progress-remaining b,.progress-current strong{font:550 23px/1.1 Oswald,sans-serif;font-variant-numeric:tabular-nums;margin:0}
+.progress-day:has(.progress-kpis>div:only-child) .progress-kpis{grid-template-columns:1fr}
+.progress-remaining small{font-size:12px}
+.progress-local{font-size:12px;color:#c1bdc6;display:block;margin-top:3px}
+.progress-weight .secondary{width:auto;padding:8px 13px;color:var(--fg)}
+.progress-current{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.progress-current strong{font-size:35px}
+.progress-current strong small{display:inline}
+.progress-current span{color:#c3c4cb;font-size:13px;margin-left:4px}
+.progress-figure{margin:0;background:#ffffff05;border:1px solid #ffffff0a;border-radius:14px;padding:8px 10px}
+.progress-plot{display:block;width:100%;height:auto;color:#ff8792;overflow:visible}
+.progress-plot polyline{stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.progress-plot circle{fill:currentColor}
+.progress-guides path{stroke:#ffffff25;stroke-width:1}
+.progress-guides text{fill:#c5c6cc;font:11px Rubik,system-ui,sans-serif}
+.progress-figure figcaption{display:flex;justify-content:space-between;font-size:12px;color:#cbcad0}
+.progress-history{padding:0;margin:6px 0 0;list-style:none;max-height:264px;overflow:auto;overscroll-behavior:contain}
+.progress-history button{width:100%;gap:8px;padding:6px 3px}
+.progress-history li+li{border-top:1px solid var(--line)}
+.progress-bars h3{margin-bottom:4px}
+@media(min-width:480px){.progress-week .progress-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}

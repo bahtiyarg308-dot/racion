@@ -1,12 +1,12 @@
 "use strict";
 const scope = self.registration.scope;
 const prefix = "racion-shell:" + scope + ":";
-const version = "4";
+const version = "5";
 const bridgeFromV1 = version === "2";
 const cacheName = prefix + version;
 const shell = new URL("index.html", scope).href;
 const urls = new Set([
-  "index.html", "style.css", "core.js", "polish.js", "cloud.js", "app.js", "manifest.webmanifest",
+  "index.html", "style.css", "progress.css", "core.js", "polish.js", "recipe.js", "barcode.js", "progress.js", "cloud.js", "app.js", "manifest.webmanifest",
   "icon.svg", "icon-180.png", "icon-192.png", "icon-512.png",
   "oswald-cyrillic-wght-normal.woff2", "oswald-latin-wght-normal.woff2",
   "rubik-cyrillic-wght-normal.woff2", "rubik-latin-wght-normal.woff2"

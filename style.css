@@ -198,3 +198,68 @@ nav .current svg{filter:drop-shadow(0 2px 6px #ff59694d)}
   dialog[open],dialog[open]::backdrop{animation:none}
 }
 
+
+/* Recipe builder inherits diary controls; no additional assets or fonts. */
+.recipe-actions,.recipe-picker{display:flex;align-items:center;gap:14px}
+.recipe-picker{gap:8px}
+.recipe-picker button{width:50%;font-weight:500;font-size:14px;padding:10px 6px}
+.recipe-intro{font-size:14px}
+.recipe-block,.recipe-ingredient,.recipe-portion{display:grid;gap:10px;min-width:0}
+.recipe-block{border:1px solid var(--line);border-radius:16px;padding:12px}
+.recipe-block h3{font-size:16px}
+.recipe-list:empty{display:none}
+.recipe-list{background:var(--soft);border:1px solid var(--line);border-radius:13px;padding:0 10px}
+.recipe-choice{justify-content:space-between;text-align:left;width:100%;padding:8px 0;font-size:14px;overflow-wrap:anywhere}
+.recipe-choice svg{color:var(--red)}
+.recipe-choice+.recipe-choice,.recipe-ingredient+.recipe-ingredient{border-top:1px solid var(--line)}
+.recipe-ingredient+.recipe-ingredient{margin-top:8px;padding-top:7px}
+.recipe-ingredient b{font-size:14px;overflow-wrap:anywhere}
+.recipe-ingredient .round{margin-left:8px}
+.recipe-ingredient label{font-size:13px}
+.recipe-empty,.recipe-no-match{padding:9px 0}
+.recipe-preview{background:var(--soft);border-radius:15px;padding:12px 14px}
+.recipe-preview strong{display:block;color:#ff8792;font-size:24px;margin:2px 0 7px}
+.recipe-preview .macros{border-color:var(--line)}
+.recipe-preview .macros div{border-color:var(--line)}
+.recipe-preview .macros small{color:var(--muted)}
+.recipe-incomplete{margin-top:8px}
+.recipe-portion{padding:10px 12px;border:1px solid var(--line);border-radius:15px}
+@media(max-width:365px){.recipe-actions{gap:8px}.recipe-picker button{font-size:13px}}
+
+
+/* Barcode lookup: part of the existing diary sheet. */
+.barcode-panel{display:grid;gap:12px}
+.barcode-intro{color:var(--muted);font-size:14px}
+.barcode-panel label[for]{font-size:14px;color:var(--fg)}
+.barcode-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+.barcode-input button.primary{margin:0;width:auto;padding-inline:16px}
+.barcode-input input{min-width:0;font-variant-numeric:tabular-nums}
+.barcode-input input[aria-invalid=true]{border:1px solid var(--red)}
+.barcode-panel .barcode-buttons,.add-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.barcode-buttons button.secondary,.add-shortcuts button.secondary{margin:0;font-size:13px;text-align:center;padding:8px}
+.add-shortcuts .scan-button{background:#ff59691b;color:#ff9da7;border:1px solid #ff59694d}
+.add-shortcuts .scan-button:hover{background:#ff596931}
+.barcode-panel .hint{margin:0;line-height:1.45}
+.barcode-view{aspect-ratio:16/9;background:#08080a;max-height:250px;overflow:hidden;position:relative;border-radius:12px}
+.barcode-view video{display:block;width:100%;height:100%;object-fit:cover}
+.barcode-view span{position:absolute;inset:30% 11%;border:2px solid #ffe4e7;border-radius:12px;box-shadow:0 0 0 100vmax #0006;pointer-events:none}
+#barcode-status{margin:0;font-size:14px;color:#ffbdc4;min-height:1em}
+#barcode-status:empty{min-height:0}
+.barcode-result{padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--bg);display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
+.barcode-result h3{margin:0;font-size:19px;line-height:1.2}
+.barcode-kicker{font-size:11px;font-weight:650;letter-spacing:.1em;color:var(--red)}
+.barcode-brand,.barcode-basis{font-size:13px;color:var(--muted)}
+.barcode-source{color:#ffabb4;text-underline-offset:3px;font-size:12px}
+.barcode-nutri{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0}
+.barcode-nutri div{background:#242429;border-radius:9px;padding:8px 5px}
+.barcode-nutri dt{color:#c3c4ca;font-size:11px}
+.barcode-nutri dd{font:600 19px/1.1 Oswald,sans-serif;margin:3px 0 0}
+.barcode-result .barcode-confirm{line-height:1.25;font-size:13px}
+.barcode-result .primary{margin:0;width:100%}
+.barcode-result .primary:disabled,.barcode-input .primary:disabled{background:#4b3036;color:#e3c3ca;cursor:default}
+.barcode-caution{font-size:14px;line-height:1.4;color:#ffbdc4}
+@media(max-width:350px){.barcode-result{padding:11px}.barcode-input button.primary{padding-inline:9px}.barcode-nutri{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.add-shortcuts-v5{grid-template-columns:repeat(3,minmax(0,1fr))}
+.add-shortcuts-v5 button.secondary{white-space:normal;line-height:1.26;overflow-wrap:normal;min-width:0}
+@media (max-width:365px){.add-shortcuts-v5 button.secondary{padding:9px 3px;font-size:12px}.add-shortcuts-v5 button.secondary svg{width:15px;height:15px}}
