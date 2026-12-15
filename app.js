@@ -50,6 +50,13 @@ function readLocal(){
   }
 }
 readLocal();
+function switchDiary(next){
+  // Never reuse a previous user's in-memory values when storage is corrupt or unavailable.
+  db=next||D.fresh();persisted=null;externalChange=false;storageState='ok';warning();
+  if(!next)readLocal();
+  day=today();opened.clear();query='';filter='all';pickMeal=0;tab='diary';
+  sheet.close();sheet.replaceChildren();$('#import').value='';render();window.scrollTo(0,0);
+}
 function gauge(progress) {
   const ticks=Array.from({length:53},(_,i)=>'<path transform="rotate('+(-130+5*i)+' 80 80)" d="M80 9v'+(i%4?'6':'10')+'"/>').join('');
   return '<svg class="gauge" aria-hidden="true" viewBox="0 0 160 160" fill="none" stroke="currentColor">'+
@@ -85,6 +92,7 @@ function render(){
   $('#top').innerHTML=btn("date",icon("calendar",20),"round","Выбрать дату");
   main.className=tab;
   main.innerHTML=tab==='diary'?journal():tab==='products'?catalog():tab==='stats'?stats():settings();
+  RacionCloud.draw();
 }
 
 let promptInstall=null, filter='all', query='', pickMeal=0, toastId;
@@ -131,7 +139,12 @@ async function commit(changes,notice,after=()=>{},options={}){
   const expected=persisted;
   try {
     const next=D.validate({...db,...changes});
+    if(RacionCloud.current()){
+      await RacionCloud.save(next);db=next;
+    }else{
     const save=()=>{
+      // navigator.locks can resume a guest action after a sign-in has already started.
+      if(RacionCloud.current()||RacionCloud.busy())throw new Error('Режим дневника изменился. Гостевая запись не сохранена.');
       let current;
       try{current=localStorage.getItem(D.key);}
       catch{throw new Error('Нет доступа к памяти браузера. Записи не изменены.');}
@@ -145,17 +158,20 @@ async function commit(changes,notice,after=()=>{},options={}){
       persisted=raw;db=next;storageState='ok';externalChange=false;warning();
     };
     if(navigator.locks){await navigator.locks.request(D.key,save);}else{save();}
+    }
   }catch(err){tell(err.message);return false;}
   after();if(options.stay)return true;sheet.close();render();if(notice)tell(notice);return true;
 }
 addEventListener('storage',e=>{
+  if(RacionCloud.current())return;
   if(e.storageArea!==localStorage || (e.key!==D.key&&e.key!==null))return;
   if(sheet.open){externalChange=true;return;}
   readLocal();render();
 });
 sheet.addEventListener('cancel',e=>{if(sheet.querySelector('form')?.dataset.busy)e.preventDefault();});
 sheet.addEventListener('close',()=>{
-  if(externalChange){readLocal();render();}
+  if(!RacionCloud.current()&&externalChange){readLocal();render();}
+  if(!sheet.open)sheet.replaceChildren();
 });
 function navigate(to){
   sheet.close();tab=to;query='';filter='all';render();window.scrollTo(0,0);
@@ -306,16 +322,16 @@ function stats(){
     (records.some(x=>x.estimated)?'<p class="hint">Включены справочные значения. Суммы приблизительные.</p>':'')+btn("home","К сегодняшнему дню","secondary");
 }
 function settings(){
-  return '<h2>Настройки</h2><article class="chart">'+
+  return '<h2>Настройки</h2><section id="account"></section><article class="chart">'+
     btn('goal','<span>Дневная цель<small>'+(db.goal?fmt(db.goal)+' ккал':'Не задана')+'</small></span>'+icon('right'),'setting')+
     btn('install','<span>Установить приложение<small id="status">'+offlineText+'</small></span>'+icon('install'),'setting')+'</article>'+
-    '<article class="chart"><h3>Данные</h3><p>Записи хранятся в этом браузере без синхронизации. Перед очисткой данных или сменой устройства сохрани копию.</p>'+
+    '<article class="chart"><h3>Данные</h3><p>'+(RacionCloud.current()?'Копия содержит открытый облачный дневник. Восстановление заменит его на всех устройствах.':'Гостевые записи хранятся в этом браузере. Перед очисткой данных или сменой устройства сохрани копию.')+'</p>'+
     btn('backup', (storageState==='corrupt'?'Скачать исходные данные':'Скачать копию JSON')+icon('download'),'setting')+btn('restore','Восстановить из файла'+icon('upload'),'setting')+'</article>'+
     '<p class="hint">Встроенные продукты отмечены ≈. Это примерные значения. Сверяй их с этикеткой. Изменение продукта в каталоге не меняет прошлые записи.</p>';
 }
 function backup(){
   let raw;
-  try{raw=localStorage.getItem(D.key);}
+  try{raw=RacionCloud.current()?JSON.stringify(db):localStorage.getItem(D.key);}
   catch{return tell('Не удалось прочитать данные браузера.');}
   const a=document.createElement('a');
   let file='racion-';
@@ -326,13 +342,15 @@ function backup(){
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 $('#import').onchange=async e=>{
+  const session=RacionCloud.current();
   const file=e.target.files[0];e.target.value='';if(!file)return;
   try{
     if(file.size>10000000)return tell('Файл копии не должен превышать 10 МБ. Данные не изменены.');
     let next;
     try{next=D.validate(JSON.parse((await file.text()).trim()));}
     catch{return tell('Копия повреждена или имеет неподдерживаемый формат. Данные не изменены.');}
-    confirmAction('Восстановить копию?','В файле '+next.entries.length+' записей и '+next.products.length+' своих продуктов. Текущий дневник, продукты и цель будут заменены. Если они ещё нужны, сначала скачай исходные данные.','Заменить данные',
+    if(session!==RacionCloud.current()||sheet.open||RacionCloud.busy())return;
+    confirmAction('Восстановить копию?',(session?'Файл будет отправлен в аккаунт '+session.user.email+' и заменит облачные данные на всех устройствах. ':'')+'В файле '+next.entries.length+' записей и '+next.products.length+' своих продуктов. Текущий дневник, продукты и цель будут заменены. Если они ещё нужны, сначала скачай исходные данные.','Заменить данные',
       ()=>commit(next,'Копия восстановлена',()=>{day=today();tab='diary';opened.clear();},{recovery:true}));
   }catch{tell('Не удалось прочитать копию. Данные не изменены.');}
 };
@@ -350,9 +368,10 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('click',e=>{
   const button=e.target.closest('[data-act]');if(!button)return;
-  if(sheet.open && sheet.querySelector('form')?.dataset.busy)return;
+  if(RacionCloud.busy()||(sheet.open && sheet.querySelector('form')?.dataset.busy))return;
   const [a,arg]=button.dataset.act.split(':');
   switch(a){
+    case 'auth':RacionCloud.action(arg);break;
     case 'home':setDay(today());break;
     case 'diary':case 'products':case 'stats':case 'settings':navigate(a);break;
     case 'plus':pick(mealNow());break;
