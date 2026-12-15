@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+    function valid(next) {
+      return next.keys().hasOnly(['schema', 'revision', 'payload', 'updatedAt'])
+        && next.schema is int && next.schema == 1
+        && next.revision is int && next.revision >= 1 && next.revision <= 9007199254740991
+        && next.updatedAt == request.time
+        && next.payload is string
+        && next.payload.size() > 0 && next.payload.toUtf8().size() <= 900000;
+    }
+    match /diaries/{uid} {
+      allow get: if owner(uid);
+      allow create: if owner(uid) && valid(request.resource.data)
+        && request.resource.data.revision == 1;
+      allow update: if owner(uid) && valid(request.resource.data)
+        && request.resource.data.revision == resource.data.revision + 1;
+    }
+    // No lists, deletes, client access to subcollections or other paths.
+    match /{all=**} {
+      allow read, write: if false;
+    }
+  }
+}
